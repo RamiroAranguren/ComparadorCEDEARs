@@ -31,7 +31,7 @@ def lookup(s,d,name,max_gap=7):
     if pos<0 or (d-s.index[pos]).days>max_gap: raise ValueError(f'{name}: falta dato cercano a {d.date()}')
     return float(s.iloc[pos]),s.index[pos]
 
-def reconcile(raw,tickers,holdings):
+def reconcile(raw,tickers,holdings,opening=None):
     subset=raw[raw.ticker.isin(tickers)]
     b=subset[subset.tipo.eq('boleto')].copy(); b['boleto']=b.descripcion.str.extract(r'(?i)Boleto\s*/\s*(\d+)')[0]
     if b.boleto.isna().any(): raise ValueError('Hay boletos sin número identificable.')
@@ -54,10 +54,12 @@ def reconcile(raw,tickers,holdings):
         desc=g.descripcion.iloc[0]; n=norm(desc)
         kind='RETIRO' if 'comprobante de pago' in n else 'INGRESO' if 'recibo de cobro' in n else None
         if kind: rows.append((g.fecha.iloc[0],'',desc,kind,0.,g))
-    pos=pd.Series(0.,index=sorted(set(tickers)|set(holdings.index)))
+    idx=sorted(set(tickers)|set(holdings.index)|(set(opening.index) if opening is not None else set()))
+    initial=opening.nominales.reindex(idx,fill_value=0).astype(float) if opening is not None else pd.Series(0.,index=idx)
+    pos=initial.copy()
     for d,t,num,k,q,g in rows:
         if t: pos.loc[t]+=q
-    check=pd.DataFrame({'reconstruidos':pos,'declarados':holdings.nominales.reindex(pos.index,fill_value=0)})
+    check=pd.DataFrame({'iniciales':initial,'variacion_nominales':pos-initial,'reconstruidos':pos,'declarados':holdings.nominales.reindex(pos.index,fill_value=0)})
     check['diferencia']=check.reconstruidos-check.declarados
     return rows,check
 
@@ -76,7 +78,10 @@ def usd_rows(rows,mep,valuation):
         total=usd+(ars/rate if ars else 0.)
         if kind=='COMPRA' and total>=0 or kind in ('VENTA','INGRESO') and total<=0 or kind=='RETIRO' and total>=0: raise ValueError(f'Signo inesperado: {num}')
         out.append(dict(fecha=date,ticker=t,comprobante=num,tipo=kind,nominales=qty,ars=ars,usd_original=usd,mep=rate,fecha_mep=rd,flujo_usd=total))
-    return pd.DataFrame(out).sort_values(['fecha','tipo','comprobante']).reset_index(drop=True)
+    result=pd.DataFrame(out,columns=['fecha','ticker','comprobante','tipo','nominales','ars','usd_original','mep','fecha_mep','flujo_usd'])
+    result['fecha']=pd.to_datetime(result.fecha); result['fecha_mep']=pd.to_datetime(result.fecha_mep)
+    result['flujo_usd']=pd.to_numeric(result.flujo_usd)
+    return result.sort_values(['fecha','tipo','comprobante']).reset_index(drop=True)
 
 def xirr(flows):
     s=flows.groupby('fecha').flujo.sum().sort_index(); vals=s.to_numpy(); years=(s.index-s.index[0]).days.to_numpy()/365
@@ -89,33 +94,54 @@ def xirr(flows):
         elif f(a)*f(b)<0: roots.append(brentq(f,a,b))
     roots=np.unique(np.round(roots,9)); return float(np.expm1(roots[0])) if len(roots)==1 else np.nan
 
-def calculate(ledger,holdings,mep,benchmarks,valuation,attribute_withdrawals=True,fee=0.):
+def calculate(ledger,holdings,mep,benchmarks,valuation,attribute_withdrawals=True,fee=0.,opening=None,opening_date=None):
     valuation=pd.Timestamp(valuation).normalize(); rate,rd=lookup(mep,valuation,'MEP')
     if rd!=valuation: raise ValueError('Se requiere MEP de la fecha de valuación (o elegir una fecha con cierre disponible).')
     if not 0<=fee<1: raise ValueError('Costo operativo inválido.')
     h=holdings.copy(); h['valor_ars']=h.nominales*h.precio_ars; h['valor_usd']=h.valor_ars/rate
     h['peso']=h.valor_usd/h.valor_usd.sum() if h.valor_usd.sum() else 0
+    initial_by_ticker=pd.Series(dtype=float)
+    initial=0.
+    if (opening is None)!=(opening_date is None): raise ValueError('Se requieren fecha y tenencia inicial juntas.')
+    if opening is not None:
+        opening_date=pd.Timestamp(opening_date).normalize()
+        if opening_date>=valuation: raise ValueError('La fecha inicial debe ser anterior a la final.')
+        if not ledger.empty and (ledger.fecha<=opening_date).any(): raise ValueError('Hay movimientos de fecha inicial o anterior.')
+        rate0,d0=lookup(mep,opening_date,'MEP inicial')
+        if d0!=opening_date: raise ValueError('Falta MEP exacto de la fecha inicial.')
+        initial_by_ticker=opening.nominales*opening.precio_ars/rate0
+        initial=float(initial_by_ticker.sum())
+        if not np.isfinite(initial) or initial<0: raise ValueError('Valuación inicial inválida.')
     trades=ledger[ledger.tipo.isin(['COMPRA','VENTA','DIVIDENDO'])]
     buys=-trades.loc[trades.tipo=='COMPRA','flujo_usd'].sum(); sales=trades.loc[trades.tipo=='VENTA','flujo_usd'].sum(); div=trades.loc[trades.tipo=='DIVIDENDO','flujo_usd'].sum()
-    real=float(h.valor_usd.sum()); net=buys-sales
-    if buys<=0: raise ValueError('No hay compras seleccionadas.')
+    real=float(h.valor_usd.sum()); net=initial+buys-sales
+    if initial<=0 and buys<=0: raise ValueError('No hay capital inicial ni compras seleccionadas.')
     pool=0.; bh=[]
     for date,g in ledger.groupby('fecha'):
         sale=float(g.loc[g.tipo=='VENTA','flujo_usd'].sum()); buy=float(-g.loc[g.tipo=='COMPRA','flujo_usd'].sum()); withdrawal=float(-g.loc[g.tipo=='RETIRO','flujo_usd'].sum())
         pool+=sale; w=min(pool,withdrawal) if attribute_withdrawals else 0.; pool-=w; reused=min(pool,buy); pool-=reused; new=buy-reused
         bh.append(dict(fecha=date,ventas=sale,compras=buy,retiro_cuenta=withdrawal,retiro_atribuido=w,reutilizado=reused,aporte_nuevo=new,caja_residual=pool))
-    cash=pd.DataFrame(bh); bhnet=cash.aporte_nuevo.sum()-cash.retiro_atribuido.sum()
+    cash=pd.DataFrame(bh,columns=['fecha','ventas','compras','retiro_cuenta','retiro_atribuido','reutilizado','aporte_nuevo','caja_residual']); bhnet=initial+cash.aporte_nuevo.sum()-cash.retiro_atribuido.sum()
     if not np.isclose(bhnet,net+pool): raise AssertionError('Identidad de caja')
     def irr(df,terminal):
-        f=df[['fecha','flujo']].copy(); f=pd.concat([f,pd.DataFrame({'fecha':[valuation],'flujo':[terminal]})]); return xirr(f)
+        f=df[['fecha','flujo']].copy()
+        if initial>0: f=pd.concat([pd.DataFrame({'fecha':[opening_date],'flujo':[-initial]}),f],ignore_index=True)
+        f=pd.concat([f,pd.DataFrame({'fecha':[valuation],'flujo':[terminal]})],ignore_index=True)
+        f['fecha']=pd.to_datetime(f.fecha); f['flujo']=pd.to_numeric(f.flujo)
+        return xirr(f)
     rf=trades[['fecha','flujo_usd']].rename(columns={'flujo_usd':'flujo'})
-    results=[dict(estrategia='Cartera real',capital_neto=net,valor_final=real,dividendos=div,resultado=real+div-net,tir=irr(rf,real))]
+    results=[dict(estrategia='Cartera real',capital_inicial=initial,capital_neto=net,valor_final=real,dividendos=div,resultado=real+div-net,tir=irr(rf,real))]
     audit=[]
     for t,s in benchmarks.items():
         final,fd=lookup(s,valuation,t)
         if fd!=valuation: raise ValueError(f'{t}: se requiere cierre de la misma fecha de valuación.')
         for mode in ('Flujos','Buy & Hold'):
             units=0.; flows=[]
+            if opening_date is not None:
+                p0,pdate0=lookup(s,opening_date,t+' inicial')
+                if pdate0!=opening_date: raise ValueError(f'{t}: falta cierre exacto de la fecha inicial.')
+                units=initial/p0
+                audit.append(dict(benchmark=t,modo=mode,fecha=opening_date,fecha_precio=pdate0,precio_ajustado=p0,compra_usd=0.,venta_usd=0.,capital_inicial_usd=initial,unidades_sinteticas=units))
             for _,r in cash.iterrows():
                 buy=r.compras if mode=='Flujos' else r.aporte_nuevo; sell=r.ventas if mode=='Flujos' else r.retiro_atribuido
                 if not (buy or sell): continue
@@ -124,10 +150,10 @@ def calculate(ledger,holdings,mep,benchmarks,valuation,attribute_withdrawals=Tru
                 flows.append({'fecha':r.fecha,'flujo':sell-buy})
                 audit.append(dict(benchmark=t,modo=mode,fecha=r.fecha,fecha_precio=pdte,precio_ajustado=p,compra_usd=buy,venta_usd=sell,unidades_sinteticas=units))
             terminal=units*final; n=net if mode=='Flujos' else bhnet
-            results.append(dict(estrategia=f'{t} · {mode}',capital_neto=n,valor_final=terminal,dividendos=0.,resultado=terminal-n,tir=irr(pd.DataFrame(flows),terminal)))
+            results.append(dict(estrategia=f'{t} · {mode}',capital_inicial=initial,capital_neto=n,valor_final=terminal,dividendos=0.,resultado=terminal-n,tir=irr(pd.DataFrame(flows,columns=['fecha','flujo']),terminal)))
     result=pd.DataFrame(results); result['retorno_simple']=result.resultado/result.capital_neto.replace(0,np.nan); result['diferencia_vs_real']=result.resultado-result.resultado.iloc[0]; result['valor_equivalente']=net+result.resultado
-    attrib=trades.groupby('ticker').flujo_usd.sum().add(h.valor_usd,fill_value=0).rename('resultado_usd').sort_values(ascending=False).to_frame()
-    return result,h,attrib,cash,pd.DataFrame(audit)
+    attrib=trades.groupby('ticker').flujo_usd.sum().add(h.valor_usd,fill_value=0).sub(initial_by_ticker,fill_value=0).rename('resultado_usd').sort_values(ascending=False).to_frame()
+    return result,h,attrib,cash,pd.DataFrame(audit,columns=['benchmark','modo','fecha','fecha_precio','precio_ajustado','compra_usd','venta_usd','capital_inicial_usd','unidades_sinteticas'])
 
 def extend_mep(base,other,end):
     """Compare trailing overlap; never overwrite a supplied historical quote."""
