@@ -22,4 +22,14 @@ class EngineTests(unittest.TestCase):
         cols=['Concertacion','Tipo','Descripcion','Ticker','Cantidad','Precio','Moneda','Importe']
         raw=pd.DataFrame([[self.idx[0],'Boleto','Boleto / 1 / COMPRA / 1 / NVDA / usd','NVDA',10,100,'Dólares',-1000],[self.idx[0],'Boleto','Boleto / 1 / COMPRA / 1 / NVDA / usd','NVDA',10,-1,'Pesos',-2000],[self.idx[1],'Dividendo','Dividendo en acciones / NVDA','NVDA',10,-1,None,0]],columns=cols)
         rows,c=reconcile(parse_movements(raw),['NVDA'],pd.DataFrame({'nominales':[20.]},index=['NVDA']));self.assertEqual(c.diferencia.iloc[0],0);l=usd_rows(rows,self.mep,self.idx[-1]);self.assertEqual(l.loc[l.tipo=='COMPRA','flujo_usd'].iloc[0],-1002)
+    def test_demo_integral(self):
+        from demo import demo_inputs
+        raw,h,m,d=demo_inputs()
+        h=h.set_index('ticker')
+        rows,check=reconcile(parse_movements(raw),h.index.tolist(),h)
+        self.assertTrue((check.diferencia==0).all())
+        result,hold,attrib,cash,audit=calculate(usd_rows(rows,m.MEP,d),h,m.MEP,{'SPY':m.SPY,'RSP':m.RSP},d)
+        self.assertEqual(len(result),5)
+        self.assertAlmostEqual(attrib.resultado_usd.sum(),result.iloc[0].resultado)
+        self.assertTrue(np.isfinite(result.resultado).all())
 if __name__=='__main__':unittest.main()

@@ -1,4 +1,4 @@
-# Comparador de carteras CEDEARs · v0.2
+# Comparador de carteras CEDEARs · v0.3
 
 Aplicación Streamlit independiente del Pack Quant Selection. Uso local o despliegue privado. No contiene movimientos de clientes ni claves.
 
@@ -21,3 +21,6 @@ python -m unittest -v test_engine.py
 python -m streamlit run app.py
 
 Motor probado con series sintéticas; integración real de APIs y web pendientes de validación. Rava API requiere comprobar contrato y credenciales. Yahoo Finance / Tiingo usan cierre ajustado; contrastar rendimientos con fuente independiente. No hay base histórica persistente. Los archivos se procesan en servidor por sesión; no se almacenan deliberadamente. No subir movimientos, tenencias, auditorías ni claves al repositorio. Usar sólo archivos anonimizados y entorno autorizado por Balanz.
+
+## Piloto web v0.3
+El modo Demostración no utiliza Internet ni datos reales. Verificar conexiones desde la barra lateral (sin necesidad de cargar archivos). Si Yahoo falla y TIINGO_API_KEY está disponible, se usa Tiingo y se registra la fuente. Rava requiere RAVA_API_KEY; sin ella se puede importar el histórico. La configuración de Secrets corresponde al administrador, no al asesor. No se han validado aún las API en el entorno Streamlit.
