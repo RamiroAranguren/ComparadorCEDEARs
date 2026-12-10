@@ -24,26 +24,44 @@ def pct(x,signed=False):
     if not finite(x): return 'N/D'
     x=float(x); return ('+' if signed and x>0 else '')+number(x*100,2)+'%'
 
+def period_irr(flows,end):
+    """Money-weighted return in period units, not annualized."""
+    import numpy as np
+    from scipy.optimize import brentq
+    s=flows.groupby('fecha').flujo.sum().sort_index()
+    if s.empty: return float('nan')
+    vals=s.to_numpy(dtype=float)
+    days=(pd.Timestamp(end)-s.index[0]).days
+    if days<=0 or not np.isfinite(vals).all() or not ((vals<0).any() and (vals>0).any()): return float('nan')
+    times=(s.index-s.index[0]).days.to_numpy()/days
+    def f(z): return np.sum(vals*np.exp(-z*times))
+    grid=np.linspace(-12,12,481); roots=[]
+    for a,b in zip(grid[:-1],grid[1:]):
+        fa,fb=f(a),f(b)
+        if fa==0: roots.append(a)
+        elif np.sign(fa)!=np.sign(fb) and fb!=0: roots.append(brentq(f,a,b))
+    if f(grid[-1])==0: roots.append(grid[-1])
+    roots=np.unique(np.round(roots,9))
+    return float(np.expm1(roots[0])) if len(roots)==1 else float('nan')
+
 def period_metrics(result,ledger,audit,valuation,opening_date=None):
-    """Convert each strategy's annualized IRR using its actual flow horizon."""
+    """Compute period IRR directly using the same cash flows as the engine."""
     end=pd.Timestamp(valuation)
     trades=ledger[ledger.tipo.isin(['COMPRA','VENTA','DIVIDENDO'])]
-    real_start=trades.fecha.min() if not trades.empty else end
-    start=pd.Timestamp(opening_date) if opening_date is not None else pd.Timestamp(real_start)
+    start=pd.Timestamp(opening_date) if opening_date is not None else (pd.Timestamp(trades.fecha.min()) if not trades.empty else end)
     out=result.copy(); vals=[]
     for _,row in out.iterrows():
-        if float(row.capital_inicial)>0 and opening_date is not None: first=pd.Timestamp(opening_date)
-        elif row.estrategia=='Cartera real': first=pd.Timestamp(real_start)
+        if row.estrategia=='Cartera real':
+            flows=trades[['fecha','flujo_usd']].rename(columns={'flujo_usd':'flujo'}).copy()
         else:
             ticker,mode=row.estrategia.split(' · ',1)
-            flows=audit[(audit.benchmark==ticker)&(audit.modo==mode)&((audit.compra_usd!=0)|(audit.venta_usd!=0))]
-            first=pd.Timestamp(flows.fecha.min()) if not flows.empty else end
-        days=(end-first).days
-        value=float('nan')
-        if days>0 and finite(row.tir) and float(row.tir)>-1:
-            try: value=math.expm1(math.log1p(float(row.tir))*days/365)
-            except OverflowError: pass
-        vals.append(value)
+            a=audit[(audit.benchmark==ticker)&(audit.modo==mode)&((audit.compra_usd!=0)|(audit.venta_usd!=0))]
+            flows=pd.DataFrame({'fecha':a.fecha,'flujo':a.venta_usd-a.compra_usd})
+        if float(row.capital_inicial)>0 and opening_date is not None:
+            flows=pd.concat([pd.DataFrame({'fecha':[pd.Timestamp(opening_date)],'flujo':[-float(row.capital_inicial)]}),flows],ignore_index=True)
+        flows=pd.concat([flows,pd.DataFrame({'fecha':[end],'flujo':[float(row.valor_final)]})],ignore_index=True)
+        flows['fecha']=pd.to_datetime(flows.fecha); flows['flujo']=pd.to_numeric(flows.flujo)
+        vals.append(period_irr(flows,end))
     out['tir_periodo']=vals
     return out,start
 

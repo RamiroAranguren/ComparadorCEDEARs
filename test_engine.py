@@ -151,6 +151,8 @@ DDD CEDEAR EMPRESA D 30 0 6,500.0'''
         self.assertIn(b'/Count 1',pdf)
         report.loc[0,'tir']=np.nan
         report,start=period_metrics(report,ledger,audit,self.idx[-1],self.idx[0])
-        self.assertTrue(np.isnan(report.iloc[0].tir_periodo))
+        self.assertAlmostEqual(report.iloc[0].tir_periodo,.1,places=7)
+        from reporting import period_irr
+        self.assertTrue(np.isnan(period_irr(pd.DataFrame({'fecha':[self.idx[0],self.idx[-1]],'flujo':[-100.,0.]}),self.idx[-1])))
         self.assertTrue(build_pdf(report,a,start,self.idx[-1]).startswith(b'%PDF'))
 if __name__=='__main__':unittest.main()

@@ -318,7 +318,7 @@ with st.expander('Detalle de resultados y posiciones'):
     show=result[['estrategia','capital_neto','valor_final','resultado','diferencia_vs_real','retorno_simple','tir_periodo','tir']].copy()
     show['diferencia_cartera']= -show.pop('diferencia_vs_real')
     st.dataframe(show[['estrategia','capital_neto','valor_final','resultado','diferencia_cartera','retorno_simple','tir_periodo','tir']],hide_index=True,use_container_width=True,column_config={'estrategia':'Estrategia','capital_neto':st.column_config.NumberColumn('Capital neto USD',format='%.2f'),'valor_final':st.column_config.NumberColumn('Posición final USD',format='%.2f'),'resultado':st.column_config.NumberColumn('Ganancia USD',format='%.2f'),'diferencia_cartera':st.column_config.NumberColumn('Cartera real menos benchmark USD',format='%.2f'),'retorno_simple':st.column_config.NumberColumn('Retorno simple',format='percent'),'tir_periodo':st.column_config.NumberColumn('TIR del período',format='percent'),'tir':st.column_config.NumberColumn('TIR anualizada',format='percent')})
-    st.caption('TIR del período: desanualizada según las fechas de los flujos de cada estrategia. N/D o vacío = no hay una raíz única identificada o el horizonte es insuficiente. El capital neto de Buy & Hold puede diferir por efectivo residual.')
+    st.caption('TIR del período: calculada directamente con los flujos de cada estrategia y su horizonte efectivo, sin anualizar. N/D o vacío = no hay una raíz única identificada o el horizonte es insuficiente. El capital neto de Buy & Hold puede diferir por efectivo residual.')
     a,bcol=st.columns(2)
     with a:
         st.markdown('**Resultado por activo · USD**')
