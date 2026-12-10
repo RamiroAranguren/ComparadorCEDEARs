@@ -108,4 +108,22 @@ DDD CEDEAR EMPRESA D 30 0 6,500.0'''
         self.assertEqual(result.iloc[0].valor_final,0)
         self.assertAlmostEqual(result.iloc[0].resultado,0)
         self.assertAlmostEqual(attrib.resultado_usd.sum(),0)
+    def test_independent_input_state(self):
+        from ui_state import empty_holdings,update_source,editor_seed,remember_table,input_digest
+        def slot(): return {'table':empty_holdings(),'seed':empty_holdings(),'version':0,'seen':{},'image':None,'warnings':[]}
+        initial,final=slot(),slot()
+        base=pd.DataFrame({'ticker':['NVDA'],'nominales':[10.],'precio_ars':[100.]})
+        update_source(initial,'Pegar captura','a',base,image=b'initial')
+        update_source(final,'Pegar captura','b',base.assign(nominales=20.),image=b'final')
+        edited=base.assign(precio_ars=105.)
+        remember_table(initial,edited)
+        self.assertEqual(editor_seed(initial,True).precio_ars.iloc[0],100.)
+        self.assertEqual(editor_seed(initial,False).precio_ars.iloc[0],105.)
+        self.assertFalse(update_source(initial,'Pegar captura','a',base))
+        self.assertEqual(initial['table'].precio_ars.iloc[0],105.)
+        update_source(final,'Subir imagen','c',base.assign(nominales=30.))
+        self.assertEqual(initial['table'].precio_ars.iloc[0],105.)
+        self.assertEqual(initial['image'],b'initial')
+        self.assertEqual(final['table'].nominales.iloc[0],30.)
+        self.assertNotEqual(input_digest('2025-01-02','x'),input_digest('2025-01-03','x'))
 if __name__=='__main__':unittest.main()
