@@ -1,4 +1,4 @@
-import os, io
+import os, io, hashlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import pandas as pd
@@ -7,11 +7,12 @@ import streamlit as st
 from engine import parse_movements,candidates,reconcile,usd_rows,calculate,clean_series
 from providers import mep_history,etf_history
 from demo import demo_inputs
+from holdings_ocr import recognize_holdings
 
 st.set_page_config(page_title='CEDEARs | Comparador',layout='wide',initial_sidebar_state='collapsed')
 st.markdown('''<style>.block-container{max-width:1100px;padding-top:2rem} [data-testid="stMetric"]{border:1px solid #dbe2ea;border-radius:10px;padding:14px} h1{letter-spacing:-.035em} [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="collapsedControl"]{display:none!important}</style>''',unsafe_allow_html=True)
 st.title('Comparador de carteras CEDEARs')
-st.caption('Cartera real vs. SPY y RSP · USD MEP · v0.4 · Piloto web')
+st.caption('Cartera real vs. SPY y RSP · USD MEP · v0.5 · Piloto web')
 st.caption('Solo archivos anonimizados. La aplicación procesa los datos en la sesión del servidor y no guarda los archivos en una base de clientes. No cargar información identificatoria.')
 
 def secret(name):
@@ -45,25 +46,85 @@ except Exception as e: st.error(str(e)); st.stop()
 st.caption(f'{len(raw):,} filas · {raw.fecha.min():%d/%m/%Y} a {raw.fecha.max():%d/%m/%Y}')
 
 st.subheader('2 · Tenencia actual')
-st.caption('Pegá desde Excel tres columnas en la tabla: ticker, nominales, precio en pesos. También podés cargar un CSV/XLSX. No incluir bonos ni fondos.')
-hf=st.file_uploader('Archivo de tenencias (opcional)',type=['csv','xlsx']) if not demo else None
 cols=['ticker','nominales','precio_ars']
-if demo: base=demo_hold.copy()
-elif hf:
-    try:
-        base=read_table(hf); base.columns=base.columns.str.lower().str.strip(); base=base[cols]
-    except Exception: st.error('El archivo debe tener columnas ticker, nominales, precio_ars.');st.stop()
-else: base=pd.DataFrame({'ticker':pd.Series(dtype=str),'nominales':pd.Series(dtype=float),'precio_ars':pd.Series(dtype=float)})
-st.download_button('Plantilla de tenencias','ticker,nominales,precio_ars\n',file_name='tenencias.csv')
-h=st.data_editor(base,num_rows='dynamic',hide_index=True,use_container_width=True,column_config={'ticker':st.column_config.TextColumn('Ticker'),'nominales':st.column_config.NumberColumn('Nominales',min_value=0.),'precio_ars':st.column_config.NumberColumn('Precio ARS',min_value=0.,format='%.2f')},key='holdings_demo' if demo else 'holdings_real')
+empty=lambda: pd.DataFrame({'ticker':pd.Series(dtype=str),'nominales':pd.Series(dtype=float),'precio_ars':pd.Series(dtype=float)})
+account_key='demo' if demo else hashlib.sha256(file.getvalue()).hexdigest()[:20]
+if st.session_state.get('_account_key')!=account_key:
+    for k in ['_ocr_signature','_ocr_rows','_ocr_warnings']:
+        st.session_state.pop(k,None)
+    st.session_state['_account_key']=account_key
+base=empty()
+editor_key='holdings_'+account_key
+if demo:
+    base=demo_hold.copy()
+else:
+    st.caption('Recortá solamente las filas de CEDEARs de Balanz: ticker, descripción, nominales, bloqueados y precio en pesos (última columna). Sin datos del cliente.')
+    method=st.radio('Cómo ingresar la tenencia',['Pegar captura','Subir imagen','Tabla / Excel'],horizontal=True,key='method_'+account_key)
+    if method in ('Pegar captura','Subir imagen'):
+        image=None
+        try:
+            from PIL import Image
+            if method=='Pegar captura':
+                from streamlit_paste_button import paste_image_button
+                st.caption('Copiá la captura al portapapeles (Win + Shift + S en Windows), luego presioná el botón. Usá Chrome o Edge.')
+                pasted=paste_image_button('Pegar captura de Balanz',key='paste_'+account_key,background_color='#285880',errors='raise')
+                image=pasted.image_data
+                st.caption('Si el navegador bloquea el portapapeles, elegí Subir imagen.')
+            else:
+                img=st.file_uploader('Captura de Balanz (PNG o JPG)',type=['png','jpg','jpeg'],key='img_'+account_key)
+                if img is not None:
+                    with Image.open(img) as opened:
+                        if opened.width*opened.height>12000000: raise ValueError('Imagen demasiado grande.')
+                        image=opened.copy()
+            if image is not None:
+                if image.width*image.height>12000000: raise ValueError('Imagen demasiado grande.')
+                buf=io.BytesIO();image.save(buf,format='PNG')
+                sig=hashlib.sha256(buf.getvalue()).hexdigest()
+                if st.session_state.get('_ocr_signature')!=sig:
+                    with st.spinner('Reconociendo ticker, nominales y precio...'):
+                        detected,notices=recognize_holdings(image,candidates(raw))
+                    st.session_state['_ocr_signature']=sig
+                    st.session_state['_ocr_rows']=detected
+                    st.session_state['_ocr_warnings']=notices
+                with st.expander('Ver captura original'):
+                    st.image(image)
+            if '_ocr_rows' in st.session_state:
+                base=st.session_state['_ocr_rows'].copy()
+                editor_key+='_'+st.session_state['_ocr_signature'][:16]
+                st.caption(f'{len(base)} posiciones detectadas. Revisá todos los nominales y precios contra la captura; el reconocimiento puede equivocarse.')
+                for notice in st.session_state['_ocr_warnings']: st.warning(notice)
+            else:
+                st.info('Pegá o subí una captura para continuar, o elegí Tabla / Excel.')
+        except Exception:
+            st.session_state.pop('_ocr_signature',None)
+            st.session_state.pop('_ocr_rows',None)
+            st.session_state.pop('_ocr_warnings',None)
+            st.warning('No se pudo leer la captura. Probá Subir imagen, recortá mejor las filas o usá Tabla / Excel.')
+    else:
+        st.caption('Pegá desde Excel tres columnas en la tabla: ticker, nominales, precio en pesos.')
+        hf=st.file_uploader('Archivo de tenencias (opcional)',type=['csv','xlsx'],key='table_'+account_key)
+        editor_key+='_manual'
+        if hf:
+            try:
+                base=read_table(hf); base.columns=base.columns.str.lower().str.strip(); base=base[cols]
+                editor_key+='_'+hashlib.sha256(hf.getvalue()).hexdigest()[:16]
+            except Exception: st.error('El archivo debe tener columnas ticker, nominales, precio_ars.');st.stop()
+        st.download_button('Plantilla de tenencias','ticker,nominales,precio_ars\n',file_name='tenencias.csv')
+st.markdown('**Revisar tenencia y precios**')
+h=st.data_editor(base,num_rows='dynamic',hide_index=True,use_container_width=True,column_config={'ticker':st.column_config.TextColumn('Ticker'),'nominales':st.column_config.NumberColumn('Nominales',min_value=0.),'precio_ars':st.column_config.NumberColumn('Precio ARS',min_value=0.,format='%.2f')},key=editor_key)
 try:
     h=h.dropna(how='all'); h=h[h.ticker.fillna('').astype(str).str.strip()!=''].copy(); h.ticker=h.ticker.astype(str).str.strip().str.upper()
     h[['nominales','precio_ars']]=h[['nominales','precio_ars']].apply(pd.to_numeric,errors='raise')
     if h.ticker.duplicated().any() or h[['nominales','precio_ars']].isna().any().any() or (h[['nominales','precio_ars']]<0).any().any() or ((h.nominales>0)&(h.precio_ars<=0)).any(): raise ValueError('Tenencia duplicada o incompleta.')
     h=h.set_index('ticker')
 except Exception as e: st.error(str(e));st.stop()
+if h.empty:
+    st.info('Ingresá la tenencia actual para continuar. Si se vendió todo, cargá los tickers con nominales 0.')
+    st.stop()
+st.caption(f'Valor total ingresado: ARS {(h.nominales*h.precio_ars).sum():,.2f}')
 cs=candidates(raw)
-selected=st.multiselect('Tickers CEDEAR negociados (incluí posiciones ya vendidas)',sorted(set(cs)|set(h.index)),default=sorted(set(h.index)),key='tickers_demo' if demo else 'tickers_real',help='El Excel no distingue CEDEARs de otros activos. Confirmá la selección; los tickers vendidos deben incluirse.')
+selection_key=hashlib.sha256((account_key+'|'+','.join(sorted(h.index))).encode()).hexdigest()[:20]
+selected=st.multiselect('Tickers CEDEAR negociados (incluí posiciones ya vendidas)',sorted(set(cs)|set(h.index)),default=sorted(set(h.index)),key='tickers_'+selection_key,help='El Excel no distingue CEDEARs de otros activos. Confirmá la selección; los tickers vendidos deben incluirse.')
 if not set(h.index).issubset(selected): st.error('Todos los tickers de tenencia deben estar seleccionados.');st.stop()
 if not selected: st.stop()
 st.caption('Excluidos: '+(', '.join(sorted(set(cs)-set(selected))) or 'ninguno'))
@@ -73,7 +134,8 @@ with st.expander('Conciliación de nominales',expanded=bool((check.diferencia.ab
     st.dataframe(check,use_container_width=True)
 if (check.diferencia.abs()>1e-6).any(): st.error('La tenencia no concilia. Revisá historial completo, tickers o eventos corporativos antes de calcular.');st.stop()
 st.success('Nominales conciliados.')
-confirmed=st.checkbox('Confirmo que incluí todos los CEDEARs negociados, incluso los vendidos.',value=demo,key='confirm_demo' if demo else 'confirm_real')
+confirmation_key=hashlib.sha256((account_key+'|'+h.sort_index().to_csv()+'|'+','.join(sorted(selected))).encode()).hexdigest()[:20]
+confirmed=st.checkbox('Confirmo que los nominales y precios coinciden con Balanz y que incluí todos los CEDEARs negociados, incluso los vendidos.',value=demo,key='confirm_'+confirmation_key)
 today=datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).date()
 last=today if datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).hour>=19 else today-timedelta(days=1)
 while last.weekday()>4: last-=timedelta(days=1)

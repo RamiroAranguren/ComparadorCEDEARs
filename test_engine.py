@@ -55,4 +55,21 @@ class EngineTests(unittest.TestCase):
         self.assertAlmostEqual(d.MEP.iloc[-1],1659.86)
         self.assertFalse(d.fecha.duplicated().any())
         self.assertTrue((d.MEP>0).all())
+    def test_holdings_ocr_parser(self):
+        from holdings_ocr import parse_ocr
+        text='''AA CEDEAR EMPRESA A 1,025 0 10,123.50
+BBA CEDEAR EMPRESA B 2.001 0 234.00
+CEDEAR DESCRIPCION QUEBRADA
+CCC FUND 4 0 500.00
+DDD CEDEAR EMPRESA D 30 0 6,500.0'''
+        result,warnings=parse_ocr(text,['AA','BB','CCC','DDD'])
+        self.assertEqual(result.ticker.tolist(),['AA','BB','CCC'])
+        self.assertEqual(result.nominales.tolist(),[1025.,2001.,4.])
+        self.assertEqual(result.precio_ars.tolist(),[10123.5,234.,500.])
+        self.assertEqual(len(warnings),2)
+    def test_holdings_ocr_ambiguous(self):
+        from holdings_ocr import parse_ocr
+        r,w=parse_ocr('AX CEDEAR EMPRESA 10 0 22.00',['AA','AB'])
+        self.assertEqual(r.ticker.tolist(),['AX'])
+        self.assertTrue(w)
 if __name__=='__main__':unittest.main()
