@@ -32,4 +32,27 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(result),5)
         self.assertAlmostEqual(attrib.resultado_usd.sum(),result.iloc[0].resultado)
         self.assertTrue(np.isfinite(result.resultado).all())
+    def test_fee_exact(self):
+        r,h,a,c,b=calculate(self.ledger(),self.h,self.mep,{'SPY':self.etf},self.idx[-1],fee=.005)
+        expected=(10000/(1.005*100)+5000/(1.005*110)-7000/(.995*120)+9000/(1.005*140))*150
+        self.assertAlmostEqual(r.iloc[1].valor_final,expected)
+    def test_mep_extension(self):
+        from engine import extend_mep
+        dates=pd.date_range('2025-01-01',periods=24)
+        base=pd.Series(1000.,index=dates[:20])
+        new=pd.Series(1005.,index=dates)
+        merged,_=extend_mep(base,new,dates[-1])
+        self.assertEqual(len(merged),24)
+        self.assertTrue((merged.loc[base.index]==1000.).all())
+        self.assertEqual(merged.iloc[-1],1005.)
+        with self.assertRaises(ValueError): extend_mep(base,new*1.1,dates[-1])
+    def test_refinitiv_data(self):
+        from pathlib import Path
+        d=pd.read_csv(Path(__file__).parent/'data'/'mep_refinitiv.csv',parse_dates=['fecha'])
+        self.assertEqual(len(d),1688)
+        self.assertEqual(str(d.fecha.min().date()),'2020-01-02')
+        self.assertEqual(str(d.fecha.max().date()),'2026-12-09')
+        self.assertAlmostEqual(d.MEP.iloc[-1],1659.86)
+        self.assertFalse(d.fecha.duplicated().any())
+        self.assertTrue((d.MEP>0).all())
 if __name__=='__main__':unittest.main()

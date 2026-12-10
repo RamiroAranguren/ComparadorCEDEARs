@@ -92,6 +92,7 @@ def xirr(flows):
 def calculate(ledger,holdings,mep,benchmarks,valuation,attribute_withdrawals=True,fee=0.):
     valuation=pd.Timestamp(valuation).normalize(); rate,rd=lookup(mep,valuation,'MEP')
     if rd!=valuation: raise ValueError('Se requiere MEP de la fecha de valuación (o elegir una fecha con cierre disponible).')
+    if not 0<=fee<1: raise ValueError('Costo operativo inválido.')
     h=holdings.copy(); h['valor_ars']=h.nominales*h.precio_ars; h['valor_usd']=h.valor_ars/rate
     h['peso']=h.valor_usd/h.valor_usd.sum() if h.valor_usd.sum() else 0
     trades=ledger[ledger.tipo.isin(['COMPRA','VENTA','DIVIDENDO'])]
@@ -118,7 +119,7 @@ def calculate(ledger,holdings,mep,benchmarks,valuation,attribute_withdrawals=Tru
             for _,r in cash.iterrows():
                 buy=r.compras if mode=='Flujos' else r.aporte_nuevo; sell=r.ventas if mode=='Flujos' else r.retiro_atribuido
                 if not (buy or sell): continue
-                p,pdte=lookup(s,r.fecha,t); delta=(buy*(1-fee)-sell/(1-fee))/p; units+=delta
+                p,pdte=lookup(s,r.fecha,t); delta=(buy/(1+fee)-sell/(1-fee))/p; units+=delta
                 if units < -1e-7: raise ValueError(f'{t} {mode}: saldo hipotético negativo el {r.fecha.date()}; requiere definir financiación.')
                 flows.append({'fecha':r.fecha,'flujo':sell-buy})
                 audit.append(dict(benchmark=t,modo=mode,fecha=r.fecha,fecha_precio=pdte,precio_ajustado=p,compra_usd=buy,venta_usd=sell,unidades_sinteticas=units))
@@ -127,3 +128,18 @@ def calculate(ledger,holdings,mep,benchmarks,valuation,attribute_withdrawals=Tru
     result=pd.DataFrame(results); result['retorno_simple']=result.resultado/result.capital_neto.replace(0,np.nan); result['diferencia_vs_real']=result.resultado-result.resultado.iloc[0]; result['valor_equivalente']=net+result.resultado
     attrib=trades.groupby('ticker').flujo_usd.sum().add(h.valor_usd,fill_value=0).rename('resultado_usd').sort_values(ascending=False).to_frame()
     return result,h,attrib,cash,pd.DataFrame(audit)
+
+def extend_mep(base,other,end):
+    """Compare trailing overlap; never overwrite a supplied historical quote."""
+    base=clean_series(base,'MEP base'); other=clean_series(other,'MEP nueva fuente')
+    end=pd.Timestamp(end).normalize(); cutoff=base.index.max()
+    if end<=cutoff: return base.loc[:end], 'sin extensión'
+    overlap=pd.concat([base.rename('base'),other.rename('new')],axis=1).dropna()
+    overlap=overlap.loc[cutoff-pd.Timedelta(days=45):cutoff].tail(20)
+    if len(overlap)<10: raise ValueError('Solapamiento insuficiente entre fuentes.')
+    error=(overlap['new']/overlap.base-1).abs()
+    if error.median()>0.01 or error.max()>0.03: raise ValueError('Diferencia entre fuentes fuera de tolerancia.')
+    extra=other.loc[(other.index>cutoff)&(other.index<=end)]
+    if extra.empty or extra.index.max()!=end: raise ValueError('No hay dato de la fecha final.')
+    # Never overwrite the reference series; no artificial interpolation.
+    return pd.concat([base,extra]).sort_index(),f'{len(overlap)} fechas; mediana {error.median():.2%}, máximo {error.max():.2%}'
