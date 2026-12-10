@@ -1,2 +1,23 @@
-# ComparadorCEDEARs
-Comparador de una cartera de CEDEARs contra índices SPY y RSP
+# Comparador de carteras CEDEARs · v0.2
+
+Aplicación Streamlit independiente del Pack Quant Selection. Uso local o despliegue privado. No contiene movimientos de clientes ni claves.
+
+## Publicación
+
+Entrar en https://share.streamlit.io/ con GitHub. Crear app con repositorio RamiroAranguren/ComparadorCEDEARs, rama main, archivo app.py y Python 3.12. En Advanced settings / Secrets configurar RAVA_API_KEY y, opcionalmente, TIINGO_API_KEY. No subir claves a GitHub. Sin Rava se puede importar un histórico CSV/XLSX con columnas fecha,MEP,SPY,RSP. Elegir subdominio disponible, desplegar e invitar sólo a asesores autorizados. Revisar licencias de proveedores y autorización interna antes del uso profesional.
+
+## Uso
+
+Cargar Excel Balanz completo. Cargar tenencia CSV/XLSX con ticker,nominales,precio_ars o pegar en tabla. Confirmar tickers CEDEAR, incluidos los vendidos. Elegir fecha de cierre común a la tenencia y benchmarks. Calcular y descargar auditoría. Las capturas requieren transcripción.
+
+## Convenciones
+
+Importes netos consolidados por boleto, cantidades contadas una sola vez. MEP a fecha de concertación, dólares MEP/cable/CV7000 equivalentes nominalmente. Último cierre anterior hasta 7 días con advertencia; revisar feriados y faltantes. Fecha final exacta obligatoria. Dividendos en acciones ajustan cantidades, no flujos. Dividendos netos reales tratados como distribuciones. ETFs con retorno total bruto y fracciones sintéticas. Flujos replicados: simular compras/ventas reales. Buy & Hold: ventas generan caja disponible; retiros imputados hasta agotar caja, opcionalmente; compras utilizan caja antes de nuevos aportes. Orden diario ventas, retiros, compras. La atribución de retiros es una hipótesis, no seguimiento real del dinero. Comisiones hipotéticas opcionales. Comparación por resultado económico, XIRR cuando existe raíz única. Sin volatilidad histórica de la cartera.
+
+## Pruebas y privacidad
+
+python -m pip install -r requirements.txt
+python -m unittest -v test_engine.py
+python -m streamlit run app.py
+
+Motor probado con series sintéticas; integración real de APIs y web pendientes de validación. Rava API requiere comprobar contrato y credenciales. Yahoo Finance / Tiingo usan cierre ajustado; contrastar rendimientos con fuente independiente. No hay base histórica persistente. Los archivos se procesan en servidor por sesión; no se almacenan deliberadamente. No subir movimientos, tenencias, auditorías ni claves al repositorio. Usar sólo archivos anonimizados y entorno autorizado por Balanz.
