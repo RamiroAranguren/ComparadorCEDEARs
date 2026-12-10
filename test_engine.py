@@ -135,4 +135,22 @@ DDD CEDEAR EMPRESA D 30 0 6,500.0'''
         self.assertEqual(unknown,['AGRO','AL30','MSFTD'])
         self.assertNotIn('AGRO',catalog)
         self.assertEqual(classify_candidates(['MSFT'],[],[]),([],['MSFT']))
+    def test_period_reporting_and_pdf(self):
+        from reporting import period_metrics,build_pdf,real_deltas,leaders
+        opening=pd.DataFrame({'nominales':[1.], 'precio_ars':[20000000.]},index=['NVDA'])
+        ledger=usd_rows([],self.mep,self.idx[-1])
+        result,h,a,c,audit=calculate(ledger,self.h,self.mep,{'SPY':self.etf,'RSP':self.etf},self.idx[-1],fee=.005,opening=opening,opening_date=self.idx[0])
+        report,start=period_metrics(result,ledger,audit,self.idx[-1],self.idx[0])
+        self.assertEqual(start,self.idx[0])
+        self.assertAlmostEqual(report.iloc[0].tir_periodo,.1,places=7)
+        self.assertAlmostEqual(report.iloc[1].tir_periodo,.5,places=7)
+        self.assertAlmostEqual(real_deltas(report)[0][1],-8000.)
+        self.assertEqual(leaders(a)[0][0][0],'NVDA')
+        pdf=build_pdf(report,a,start,self.idx[-1])
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        self.assertIn(b'/Count 1',pdf)
+        report.loc[0,'tir']=np.nan
+        report,start=period_metrics(report,ledger,audit,self.idx[-1],self.idx[0])
+        self.assertTrue(np.isnan(report.iloc[0].tir_periodo))
+        self.assertTrue(build_pdf(report,a,start,self.idx[-1]).startswith(b'%PDF'))
 if __name__=='__main__':unittest.main()

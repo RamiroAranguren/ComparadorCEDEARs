@@ -39,3 +39,6 @@ Las fechas y los movimientos no forman parte de las claves de las tenencias. Cad
 
 ## v0.8
 Identificación automática de CEDEARs negociados por coincidencia exacta con símbolos BYMA en tablas públicas de Comafi y Caja de Valores (cache 6 horas). Se mantienen revisión manual de desconocidos y exclusión de coincidencias incorrectas. No se eliminan sufijos D/C: los símbolos históricos, bajas y especies en otra moneda requieren revisión. Se registra la clasificación en la auditoría. Ningún dato de clientes se envía a los emisores. Si fallan los padrones, se advierte y queda la revisión manual. No se cambió el motor financiero.
+
+## v0.9 — Resumen comercial e informe PDF
+Vista de resultados con capital neto, tenencia final, resultado económico, TIR del período, gráfico de ganancias/pérdidas, diferencias desde la perspectiva cartera real menos benchmark y mayores contribuciones positivas/negativas. TIR del período se obtiene de la TIR anualizada con el horizonte real de los flujos de cada estrategia. N/D si no existe raíz identificada. Detalle y auditoría permanecen disponibles. PDF A4 anónimo generado en memoria, sin persistir datos de clientes. No se modifica el motor financiero ni el clasificador de CEDEARs; padrón maestro y actualización de mercado quedan pendientes.

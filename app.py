@@ -4,6 +4,8 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import numpy as np
 import streamlit as st
+import altair as alt
+from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas
 from engine import parse_movements,candidates,reconcile,usd_rows,calculate,clean_series
 from providers import mep_history,etf_history
 from cedear_catalog import load_catalog, classify_candidates
@@ -13,7 +15,7 @@ from ui_state import update_source, editor_seed, remember_table, empty_holdings,
 st.set_page_config(page_title='CEDEARs | Comparador',layout='wide',initial_sidebar_state='collapsed')
 st.markdown('''<style>.block-container{max-width:1100px;padding-top:2rem} [data-testid="stMetric"]{border:1px solid #dbe2ea;border-radius:10px;padding:14px} h1{letter-spacing:-.035em} [data-testid="stVerticalBlockBorderWrapper"]{border-radius:12px} .section-heading{font-size:1.25rem;font-weight:650;color:#194A79;margin:0 0 .3rem} [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="collapsedControl"]{display:none!important}</style>''',unsafe_allow_html=True)
 st.title('Comparador de carteras CEDEARs')
-st.caption('Cartera real vs. SPY y RSP · USD MEP · v0.8 · Piloto web')
+st.caption('Cartera real vs. SPY y RSP · USD MEP · v0.9 · Piloto web')
 st.caption('Solo archivos anonimizados. La aplicación procesa los datos en la sesión del servidor y no guarda los archivos en una base de clientes. No cargar información identificatoria.')
 
 def secret(name):
@@ -267,22 +269,63 @@ else:
 
 st.divider()
 st.subheader('4 · Resultados')
-r=result.iloc[0]; m=st.columns(4 if period else 3)
-if period: m[0].metric('Tenencia inicial',money(r.capital_inicial))
-offset=1 if period else 0
-m[offset].metric('Tenencia final',money(r.valor_final));m[offset+1].metric('Resultado económico',money(r.resultado));m[offset+2].metric('Retorno simple',f'{r.retorno_simple:.2%}')
-if period: st.caption(f'Desde {opening_date:%d/%m/%Y} · MEP inicial {mep.loc[opening_date]:,.2f}')
-st.caption(f'Valuación: {valuation:%d/%m/%Y} · MEP {mep.loc[valuation]:,.2f} · Dividendos netos reales: {money(r.dividendos)}')
-st.bar_chart(result.set_index('estrategia')['resultado'],horizontal=True,color='#285880')
-show=result[['estrategia','capital_neto','valor_final','resultado','diferencia_vs_real','retorno_simple','tir']].copy()
-st.dataframe(show,hide_index=True,use_container_width=True,column_config={'estrategia':'Estrategia','capital_neto':st.column_config.NumberColumn('Capital neto USD',format='%.2f'),'valor_final':st.column_config.NumberColumn('Posición final USD',format='%.2f'),'resultado':st.column_config.NumberColumn('Ganancia USD',format='%.2f'),'diferencia_vs_real':st.column_config.NumberColumn('Diferencia vs real USD',format='%.2f'),'retorno_simple':st.column_config.NumberColumn('Retorno simple',format='percent'),'tir':st.column_config.NumberColumn('TIR anualizada',format='percent')})
-st.caption('Benchmarks SPY y RSP: se considera un costo operativo de 0,50% por compra y venta, sin IVA adicional. Dividendos brutos reinvertidos. Sin comisión sobre el capital inicial ya constituido.')
-st.caption('Comparamos ganancias, no sólo tenencias finales: los capitales netos de Buy & Hold pueden diferir por efectivo residual. La TIR considera los flujos propios de cada estrategia. Vacío = no se identificó una raíz única.')
-a,bcol=st.columns(2)
-with a:
-    st.markdown('**Resultado por activo · USD**');st.bar_chart(attrib,horizontal=True)
-with bcol:
-    st.markdown('**Tenencia final**');st.dataframe(hold[['nominales','precio_ars','valor_usd','peso']],use_container_width=True,column_config={'peso':st.column_config.NumberColumn('Peso',format='percent')})
+result,report_start=period_metrics(result,ledger,audit,valuation,opening_date)
+r=result.iloc[0]
+st.caption(f'{report_start:%d/%m/%Y} al {valuation:%d/%m/%Y} · USD MEP · MEP final {mep.loc[valuation]:,.2f}')
+if period: st.caption(f'Tenencia inicial {usd(r.capital_inicial)} · MEP inicial {mep.loc[opening_date]:,.2f}')
+with st.container(border=True):
+    st.markdown('**Resumen de la cartera real**')
+    m=st.columns(4)
+    m[0].metric('Capital neto invertido',usd(r.capital_neto))
+    m[1].metric('Tenencia final',usd(r.valor_final))
+    m[2].metric('Resultado económico',usd(r.resultado,True))
+    m[3].metric('Retorno del período (TIR)',pct(r.tir_periodo,True))
+    st.caption(f'Dividendos netos cobrados: {usd(r.dividendos)} · Retorno ponderado por dinero, no anualizado.')
+    st.markdown('**Resultado económico por estrategia · USD**')
+    chart=result[['estrategia','resultado']].copy()
+    chart['serie']=np.where(chart.estrategia=='Cartera real','Cartera real','Benchmark')
+    chart['etiqueta']=chart.resultado.map(lambda v: usd(v,True))
+    order=chart.estrategia.tolist()
+    bars=alt.Chart(chart).mark_bar(cornerRadius=3).encode(
+        x=alt.X('resultado:Q',title='Ganancia o pérdida (USD)',scale=alt.Scale(zero=True)),
+        y=alt.Y('estrategia:N',sort=order,title=None,axis=alt.Axis(labelLimit=200)),
+        color=alt.Color('serie:N',scale=alt.Scale(domain=['Cartera real','Benchmark'],range=['#285880','#91A9BC']),legend=None),
+        tooltip=[alt.Tooltip('estrategia:N',title='Estrategia'),alt.Tooltip('etiqueta:N',title='Resultado económico')]
+    ).properties(height=210)
+    st.altair_chart(bars,use_container_width=True)
+    st.markdown('**Diferencia de la cartera real frente a cada benchmark**')
+    delta_cols=st.columns(4)
+    for i,(name,d) in enumerate(real_deltas(result)):
+        delta_cols[i].metric(name,usd(d,True))
+    st.caption('Un valor positivo significa que la cartera real obtuvo una ganancia mayor (o pérdida menor); un valor negativo, lo contrario. Se comparan resultados económicos, no solo tenencias finales.')
+    st.markdown('**Principales contribuciones al resultado**')
+    pos,neg=leaders(attrib)
+    pcol,ncol=st.columns(2)
+    for col,title,items in [(pcol,'Mayores aportes',pos),(ncol,'Mayores detracciones',neg)]:
+        with col:
+            st.caption(title)
+            if items:
+                st.dataframe(pd.DataFrame([{'CEDEAR':t,'Resultado USD':usd(v,True)} for t,v in items]),hide_index=True,use_container_width=True)
+            else: st.caption('Sin contribuciones de este signo.')
+    st.caption('Benchmarks con dividendos brutos reinvertidos y comisión hipotética de 0,50% por compra o venta, sin IVA adicional. Sin comisión sobre capital inicial ya constituido.')
+    try:
+        pdf=build_pdf(result,attrib,report_start,valuation,fee)
+        st.download_button('Descargar informe PDF para el cliente',pdf,file_name=f'informe_cedears_{valuation:%Y%m%d}.pdf',mime='application/pdf',type='primary',use_container_width=True,on_click='ignore')
+    except Exception as exc:
+        st.warning('No se pudo generar el PDF. Los resultados y la auditoría Excel siguen disponibles.')
+
+with st.expander('Detalle de resultados y posiciones'):
+    show=result[['estrategia','capital_neto','valor_final','resultado','diferencia_vs_real','retorno_simple','tir_periodo','tir']].copy()
+    show['diferencia_cartera']= -show.pop('diferencia_vs_real')
+    st.dataframe(show[['estrategia','capital_neto','valor_final','resultado','diferencia_cartera','retorno_simple','tir_periodo','tir']],hide_index=True,use_container_width=True,column_config={'estrategia':'Estrategia','capital_neto':st.column_config.NumberColumn('Capital neto USD',format='%.2f'),'valor_final':st.column_config.NumberColumn('Posición final USD',format='%.2f'),'resultado':st.column_config.NumberColumn('Ganancia USD',format='%.2f'),'diferencia_cartera':st.column_config.NumberColumn('Cartera real menos benchmark USD',format='%.2f'),'retorno_simple':st.column_config.NumberColumn('Retorno simple',format='percent'),'tir_periodo':st.column_config.NumberColumn('TIR del período',format='percent'),'tir':st.column_config.NumberColumn('TIR anualizada',format='percent')})
+    st.caption('TIR del período: desanualizada según las fechas de los flujos de cada estrategia. N/D o vacío = no hay una raíz única identificada o el horizonte es insuficiente. El capital neto de Buy & Hold puede diferir por efectivo residual.')
+    a,bcol=st.columns(2)
+    with a:
+        st.markdown('**Resultado por activo · USD**')
+        st.dataframe(attrib,use_container_width=True,column_config={'resultado_usd':st.column_config.NumberColumn('Resultado USD',format='%.2f')})
+    with bcol:
+        st.markdown('**Tenencia final**')
+        st.dataframe(hold[['nominales','precio_ars','valor_usd','peso']],use_container_width=True,column_config={'peso':st.column_config.NumberColumn('Peso',format='percent')})
 with st.expander('Supuestos y auditoría'):
     st.write(source);st.write('Orden diario: ventas, retiros, compras. Se asume equivalencia nominal de dólares MEP, cable y CV 7000. Feriados: último dato anterior hasta 7 días, identificado en la auditoría. Los dividendos reales son distribuciones, no caja reciclada. Las fracciones de ETF son sintéticas; no se reconstruyen precios de CEDEARs.')
     st.write('Las imputaciones de retiros son hipótesis, no identificación del destino de dinero. Los ETF incluyen retorno total bruto y un costo fijo del 0,50% por cada compra y venta, sin IVA adicional.');st.dataframe(cash,use_container_width=True);st.dataframe(ledger,use_container_width=True)
