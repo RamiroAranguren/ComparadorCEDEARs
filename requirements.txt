@@ -8,3 +8,4 @@ yfinance>=0.2.65,<2
 streamlit-paste-button==0.1.2
 pytesseract>=0.3.13,<0.4
 Pillow>=10,<13
+lxml>=5,<7

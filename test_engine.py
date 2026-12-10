@@ -126,4 +126,13 @@ DDD CEDEAR EMPRESA D 30 0 6,500.0'''
         self.assertEqual(initial['image'],b'initial')
         self.assertEqual(final['table'].nominales.iloc[0],30.)
         self.assertNotEqual(input_digest('2025-01-02','x'),input_digest('2025-01-03','x'))
+    def test_automatic_sold_cedears(self):
+        from cedear_catalog import classify_candidates,extract_symbols
+        tables=[pd.DataFrame({'Símbolo BYMA':['MSFT','PLTR','ADGO'],'Ticker en Mercado de Origen':['MSFT','PLTR','AGRO']}),pd.DataFrame({'Símbolo BYMA':['SPY','RSP']})]
+        catalog=extract_symbols(tables)
+        auto,unknown=classify_candidates(['NVDA','MSFT','PLTR','AL30','AGRO','MSFTD','SPY'],['NVDA','PLTR'],catalog)
+        self.assertEqual(auto,['MSFT','SPY'])
+        self.assertEqual(unknown,['AGRO','AL30','MSFTD'])
+        self.assertNotIn('AGRO',catalog)
+        self.assertEqual(classify_candidates(['MSFT'],[],[]),([],['MSFT']))
 if __name__=='__main__':unittest.main()

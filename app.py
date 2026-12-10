@@ -6,13 +6,14 @@ import numpy as np
 import streamlit as st
 from engine import parse_movements,candidates,reconcile,usd_rows,calculate,clean_series
 from providers import mep_history,etf_history
+from cedear_catalog import load_catalog, classify_candidates
 from holdings_ocr import recognize_holdings
 from ui_state import update_source, editor_seed, remember_table, empty_holdings, input_digest
 
 st.set_page_config(page_title='CEDEARs | Comparador',layout='wide',initial_sidebar_state='collapsed')
 st.markdown('''<style>.block-container{max-width:1100px;padding-top:2rem} [data-testid="stMetric"]{border:1px solid #dbe2ea;border-radius:10px;padding:14px} h1{letter-spacing:-.035em} [data-testid="stVerticalBlockBorderWrapper"]{border-radius:12px} .section-heading{font-size:1.25rem;font-weight:650;color:#194A79;margin:0 0 .3rem} [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="collapsedControl"]{display:none!important}</style>''',unsafe_allow_html=True)
 st.title('Comparador de carteras CEDEARs')
-st.caption('Cartera real vs. SPY y RSP · USD MEP · v0.7 · Piloto web')
+st.caption('Cartera real vs. SPY y RSP · USD MEP · v0.8 · Piloto web')
 st.caption('Solo archivos anonimizados. La aplicación procesa los datos en la sesión del servidor y no guarda los archivos en una base de clientes. No cargar información identificatoria.')
 
 def secret(name):
@@ -181,15 +182,32 @@ if raw is None or h is None or (period and opening is None) or not date_ok:
     st.stop()
 cs=candidates(raw)
 required=set(h.index)|(set(opening.index) if opening is not None else set())
-saved=set(st.session_state.get('extra_tickers_saved',[]))
-options=sorted((set(cs)|saved)-required)
-if 'extra_tickers_widget' not in st.session_state or st.session_state.get('extra_options')!=options:
-    st.session_state.extra_tickers_widget=sorted(saved.intersection(options))
-st.session_state.extra_options=options
-extras=st.multiselect('Otros CEDEARs negociados (vendidos en su totalidad)',options,key='extra_tickers_widget')
-# Keep previous choices that are now mandatory; the rest are explicit selections.
-st.session_state.extra_tickers_saved=sorted(set(extras)|(saved&required))
-selected=sorted(required|set(extras))
+with st.spinner('Identificando CEDEARs negociados...'):
+    catalog,coverage=load_catalog()
+auto,unknown=classify_candidates(cs,required,catalog)
+st.markdown('**Identificación de CEDEARs**')
+st.caption('Padrones: '+ ' · '.join(f'{name}: {n} símbolos' if n else f'{name}: no disponible' for name,n in coverage.items()))
+if any(n==0 for n in coverage.values()):
+    st.warning('Padrón incompleto o no disponible. Revisá los tickers sin identificar.')
+st.caption('CEDEARs adicionales identificados automáticamente: '+(', '.join(auto) or 'ninguno'))
+def review_selection(key,label,options):
+    saved=set(st.session_state.get(key+'_saved',[]))
+    options=list(options)
+    if key not in st.session_state or st.session_state.get(key+'_options')!=options:
+        st.session_state[key]=sorted(saved&set(options))
+    st.session_state[key+'_options']=options
+    chosen=st.multiselect(label,options,key=key)
+    st.session_state[key+'_saved']=sorted((saved-set(options))|set(chosen))
+    return set(chosen)
+if unknown:
+    st.warning('Revisá los tickers no reconocidos: pueden incluir CEDEARs históricos o símbolos en otra moneda.')
+manual=review_selection('unknown_cedears','Agregar CEDEARs no reconocidos',unknown)
+with st.expander('Revisar identificación automática'):
+    excluded=review_selection('auto_excluded','Excluir coincidencias que no correspondan a CEDEARs',auto)
+selected=sorted(required|(set(auto)-excluded)|manual)
+not_included=sorted(set(cs)-set(selected))
+if not_included: st.caption('Instrumentos no incluidos: '+', '.join(not_included))
+classification=pd.DataFrame([{'ticker':ticker,'clasificacion':('Tenencia inicial/final' if ticker in required else 'Padrón oficial' if ticker in auto else 'Sin coincidencia exacta'),'incluido':ticker in selected} for ticker in sorted(set(cs)|required)])
 if not selected:
     st.info('Seleccioná los CEDEARs negociados.')
     st.session_state.pop('result_signature',None);st.stop()
@@ -203,12 +221,12 @@ if (check.diferencia.abs()>1e-6).any():
     st.error('La tenencia no concilia. Revisá fechas, capturas y movimientos. Los datos cargados se conservan.')
     st.session_state.pop('result_signature',None);st.stop()
 st.success('Nominales conciliados.')
-signature=input_digest(str(opening_date),str(valuation),hashlib.sha256(file.getvalue()).hexdigest() if file is not None and not no_moves else 'no_moves',h.sort_index().to_csv(),opening.sort_index().to_csv() if opening is not None else '',','.join(selected))
+signature=input_digest(str(opening_date),str(valuation),hashlib.sha256(file.getvalue()).hexdigest() if file is not None and not no_moves else 'no_moves',h.sort_index().to_csv(),opening.sort_index().to_csv() if opening is not None else '',','.join(selected),','.join(not_included),','.join(auto))
 if st.session_state.get('confirmation_signature')!=signature:
     st.session_state.confirm_current=False
     st.session_state.confirmation_signature=signature
     st.session_state.pop('result_signature',None)
-confirmed=st.checkbox('Confirmo fechas, nominales, precios y todos los CEDEARs negociados.',key='confirm_current')
+confirmed=st.checkbox('Confirmo fechas, nominales y precios; revisé los instrumentos excluidos y todos los CEDEARs negociados.',key='confirm_current')
 if not confirmed: st.session_state.pop('result_signature',None)
 run=st.button('Calcular comparación',type='primary',use_container_width=True,disabled=not confirmed)
 if not run and st.session_state.get('result_signature')!=signature: st.stop()
@@ -275,6 +293,6 @@ with st.expander('Supuestos y auditoría'):
     if (audit.fecha!=audit.fecha_precio).any():st.warning('Hay operaciones ETF simuladas a cierre anterior por falta de rueda/dato; verificar calendario.')
 output=io.BytesIO()
 with pd.ExcelWriter(output,engine='openpyxl') as w:
-    for name,d in [('Resultados',result),('Movimientos USD',ledger),('Tenencia inicial',initial_hold),('Tenencia final',hold),('Conciliacion',check),('Atribucion',attrib),('Caja Buy Hold',cash),('Operaciones ETF',audit),('Historicos',pd.concat([mep.rename('MEP'),*[s.rename(t) for t,s in b.items()]],axis=1)),('Fuentes',pd.DataFrame(list(source.items()),columns=['serie','fuente']))]: d.to_excel(w,sheet_name=name)
+    for name,d in [('Resultados',result),('Movimientos USD',ledger),('Tenencia inicial',initial_hold),('Tenencia final',hold),('Conciliacion',check),('Clasificacion',classification),('Atribucion',attrib),('Caja Buy Hold',cash),('Operaciones ETF',audit),('Historicos',pd.concat([mep.rename('MEP'),*[s.rename(t) for t,s in b.items()]],axis=1)),('Fuentes',pd.DataFrame(list(source.items()),columns=['serie','fuente']))]: d.to_excel(w,sheet_name=name)
     pd.DataFrame({'supuesto':['Fecha inicial','Fecha de valuación','Comisión ETF','Atribuir retiros','Orden diario','Dividendos ETF','Monedas USD','Feriados'],'valor':[str(opening_date.date()) if period else 'Desde origen',str(valuation.date()),fee,attribute,'Ventas, retiros, compras','Brutos reinvertidos','Equivalencia nominal','Cierre anterior hasta 7 días; auditar']}).to_excel(w,sheet_name='Supuestos',index=False)
 st.download_button('Descargar auditoría Excel',output.getvalue(),'auditoria_cedears.xlsx',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',type='primary',on_click='ignore')
