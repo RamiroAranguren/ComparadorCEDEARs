@@ -2,9 +2,6 @@ import re
 import unicodedata
 from io import StringIO
 import pandas as pd
-import requests
-import streamlit as st
-SOURCES={'Banco Comafi':('https://www.comafi.com.ar/2254-CEDEAR-SHARES.note.aspx',100),'Caja de Valores':('https://cajadevalores.com.ar/Servicios/Cedears',20)}
 def norm_header(x):
     return ' '.join(''.join(c for c in unicodedata.normalize('NFKD',str(x).lower()) if not unicodedata.combining(c)).split())
 def extract_symbols(tables):
@@ -21,19 +18,21 @@ def classify_candidates(candidates,required,catalog):
     other=set(candidates)-set(required)
     known=other&set(catalog)
     return sorted(known),sorted(other-known)
-@st.cache_data(ttl=21600,max_entries=1,show_spinner=False)
 def load_catalog():
-    from concurrent.futures import ThreadPoolExecutor
-    def fetch(item):
-        name,(url,minimum)=item
-        try:
-            response=requests.get(url,headers={'User-Agent':'Mozilla/5.0'},timeout=10)
-            response.raise_for_status()
-            symbols=extract_symbols(pd.read_html(StringIO(response.text)))
-            if len(symbols)<minimum: raise ValueError('Incomplete catalog')
-            return name,symbols
-        except Exception:
-            return name,set()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results=list(pool.map(fetch,SOURCES.items()))
-    return sorted(set().union(*(s for _,s in results))),{name:len(s) for name,s in results}
+    """Local, versioned BYMA snapshot; no network dependency.
+    Source: CEDEARs Negociables en BYMA, actualizado 30/11/2026.
+    454 records, 453 distinct symbols (XLU repeated in source).
+    """
+    from pathlib import Path
+    d=pd.read_csv(Path(__file__).resolve().parent/'data'/'cedears_byma.csv',dtype=str)
+    symbols=sorted(set(d.ticker.str.strip().str.upper()))
+    if len(symbols)<400 or not {'META','SPY','RSP'}.issubset(symbols):
+        raise ValueError('Padrón local incompleto')
+    return symbols,{'BYMA 30/11/2026':len(symbols)}
+
+def selected_defaults(candidates,required,catalog,previous=None,previous_options=None):
+    options=set(candidates)-set(required)
+    auto=options&set(catalog)
+    if previous is None: return sorted(auto)
+    # Preserve explicit changes; auto-select newly visible recognized symbols.
+    return sorted((options&set(previous))|(auto-set(previous_options or [])))

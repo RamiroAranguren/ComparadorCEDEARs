@@ -155,4 +155,26 @@ DDD CEDEAR EMPRESA D 30 0 6,500.0'''
         from reporting import period_irr
         self.assertTrue(np.isnan(period_irr(pd.DataFrame({'fecha':[self.idx[0],self.idx[-1]],'flujo':[-100.,0.]}),self.idx[-1])))
         self.assertTrue(build_pdf(report,a,start,self.idx[-1]).startswith(b'%PDF'))
+    def test_byma_local_catalog_and_defaults(self):
+        from cedear_catalog import load_catalog,selected_defaults
+        catalog,_=load_catalog()
+        self.assertEqual(len(catalog),453)
+        self.assertTrue({'META','MSFT','SPY','RSP','XLU','BA.C','AKO.B'}.issubset(catalog))
+        self.assertEqual(selected_defaults(['META','AL30','NVDA'],['NVDA'],catalog),['META'])
+        self.assertEqual(selected_defaults(['META','AL30','MSFT'],[],catalog,['AL30'],['META','AL30']),['AL30','MSFT'])
+    def test_benchmark_identity_not_position(self):
+        from reporting import benchmark_rows,ordered_results,build_pdf
+        opening=pd.DataFrame({'nominales':[1.], 'precio_ars':[20000000.]},index=['NVDA'])
+        ledger=usd_rows([],self.mep,self.idx[-1])
+        result,h,a,c,audit=calculate(ledger,self.h,self.mep,{'RSP':self.etf*pd.Series([1,1,1,1,1,0.8],index=self.idx),'SPY':self.etf},self.idx[-1],fee=.005,opening=opening,opening_date=self.idx[0])
+        from reporting import period_metrics
+        result,start=period_metrics(result,ledger,audit,self.idx[-1],self.idx[0])
+        shuffled=result.sample(frac=1,random_state=7)
+        rows={name:(gain,delta) for name,gain,delta in benchmark_rows(shuffled)}
+        self.assertAlmostEqual(rows['SPY · Buy & Hold'][0],10000)
+        self.assertAlmostEqual(rows['SPY · Buy & Hold'][1],-8000)
+        self.assertAlmostEqual(rows['RSP · Buy & Hold'][0],4000)
+        self.assertAlmostEqual(rows['RSP · Buy & Hold'][1],-2000)
+        self.assertEqual(ordered_results(shuffled).iloc[0].estrategia,'Cartera real')
+        self.assertTrue(build_pdf(shuffled,a,start,self.idx[-1]).startswith(b'%PDF'))
 if __name__=='__main__':unittest.main()

@@ -69,11 +69,20 @@ def leaders(attrib,n=3):
     s=pd.to_numeric(attrib.resultado_usd,errors='coerce').dropna(); s=s[s.map(finite)]
     return list(s[s>0].nlargest(n).items()),list(s[s<0].nsmallest(n).items())
 
+STRATEGIES=['Cartera real','SPY · Flujos','SPY · Buy & Hold','RSP · Flujos','RSP · Buy & Hold']
+def ordered_results(result):
+    if result.estrategia.duplicated().any() or set(result.estrategia)!=set(STRATEGIES):
+        raise ValueError('Estrategias incompletas o duplicadas')
+    return result.set_index('estrategia').loc[STRATEGIES].reset_index()
+def benchmark_rows(result):
+    ordered=ordered_results(result)
+    real=float(ordered.iloc[0].resultado)
+    return [(str(r.estrategia),float(r.resultado),real-float(r.resultado)) for _,r in ordered.iloc[1:].iterrows()]
 def real_deltas(result):
-    real=float(result.iloc[0].resultado)
-    return [(str(r.estrategia),real-float(r.resultado)) for _,r in result.iloc[1:].iterrows()]
+    return [(name,delta) for name,_,delta in benchmark_rows(result)]
 
 def build_pdf(result,attrib,start,end,fee=.005,example=False):
+    result=ordered_results(result)
     buf=io.BytesIO(); c=canvas.Canvas(buf,pagesize=A4); W,H=A4; margin=36; right=W-margin; width=right-margin
     c.setTitle('Comparador de carteras CEDEARs - Informe de rendimiento'); c.setAuthor('Comparador CEDEARs')
     def rect(x,y,w,h,fill,stroke=None,r=0):
@@ -102,12 +111,12 @@ def build_pdf(result,attrib,start,end,fee=.005,example=False):
         return y
     r=result.iloc[0]
     rect(0,0,W,103,NAVY)
-    txt(margin,27,'BALANZ  /  ANÁLISIS DE CARTERA',10,'#D6E5F2',True)
+    txt(margin,27,'ANÁLISIS DE CARTERA',10,'#D6E5F2',True)
     txt(margin,54,'Comparador de carteras CEDEARs',21,'#FFFFFF',True,maxw=width)
     txt(margin,77,f'{pd.Timestamp(start):%d/%m/%Y} al {pd.Timestamp(end):%d/%m/%Y}  |  USD MEP',11,'#D6E5F2')
     if example: txt(right,94,'EJEMPLO FICTICIO',8,'#FFFFFF',True,'right')
     gap=10; tile=(width-gap)/2
-    tiles=[('Capital neto invertido',usd(r.capital_neto),NAVY),('Tenencia final',usd(r.valor_final),NAVY),('Resultado económico',usd(r.resultado,True),shade(r.resultado)),('Retorno ponderado por dinero',pct(r.tir_periodo,True),shade(r.tir_periodo) if finite(r.tir_periodo) else GRAY)]
+    tiles=[('Capital neto invertido',usd(r.capital_neto),NAVY),('Tenencia final',usd(r.valor_final),NAVY),('Resultado económico',usd(r.resultado,True),shade(r.resultado)),('Rendimiento del período',pct(r.tir_periodo,True),shade(r.tir_periodo) if finite(r.tir_periodo) else GRAY)]
     for i,(label,value,color) in enumerate(tiles):
         x=margin+(i%2)*(tile+gap);y=116+(i//2)*58
         rect(x,y,tile,49,LIGHT,r=6);txt(x+10,y+15,label,9,GRAY);txt(x+10,y+37,value,18,color,True,maxw=tile-20)
@@ -125,9 +134,11 @@ def build_pdf(result,attrib,start,end,fee=.005,example=False):
     rule(409)
     txt(margin,427,'Diferencia de la cartera real frente a los benchmarks',11,NAVY,True)
     txt(margin,440,'Positivo: la cartera real ganó más; negativo: ganó menos.',8,GRAY)
-    for i,(name,d) in enumerate(real_deltas(result)):
+    for i,(name,gain,d) in enumerate(benchmark_rows(result)):
         x=margin+(i%2)*(tile+gap); y=450+(i//2)*43
-        rect(x,y,tile,36,'#F4F7FA',r=4);txt(x+9,y+12,name,8,GRAY,maxw=tile-18);txt(x+9,y+28,usd(d,True),12,shade(d),True,maxw=tile-18)
+        rect(x,y,tile,39,'#F4F7FA',r=4);txt(x+9,y+11,name,8,GRAY,True,maxw=tile-18)
+        txt(x+9,y+23,'Benchmark: '+usd(gain,True),8,GRAY,maxw=tile-18)
+        txt(x+9,y+35,'Diferencia: '+usd(d,True),10,shade(d),True,maxw=tile-18)
     rule(544)
     txt(margin,562,'Principales contribuciones al resultado',11,NAVY,True)
     pos,neg=leaders(attrib)
@@ -138,7 +149,7 @@ def build_pdf(result,attrib,start,end,fee=.005,example=False):
             y=599+i*18;txt(x,y,ticker,9,NAVY,True,maxw=tile*.42);txt(x+tile-3,y,usd(v,True),9,color,False,'right',tile*.55)
     rule(650)
     txt(margin,667,'Metodología',10,NAVY,True)
-    y=wrap(margin,682,'Valuación en USD MEP. El resultado incluye ventas y dividendos netos reales, descontando el capital invertido. El retorno ponderado por dinero (TIR del período) considera el momento de los flujos. N/D: no se obtuvo una TIR única.',8)
+    y=wrap(margin,682,'Valuación en USD MEP. El resultado incluye ventas y dividendos netos reales, descontando el capital invertido. El rendimiento del período (TIR no anualizada) tiene en cuenta cuándo se realizaron las compras, ventas y cobros. N/D: no se obtuvo una TIR única.',8)
     y=wrap(margin,y+4,f'SPY y RSP: simulaciones con dividendos brutos reinvertidos y comisión hipotética de {number(fee*100,2)}% por compra o venta, sin IVA adicional ni comisión sobre el capital inicial. Buy & Hold reutiliza ventas para reducir aportes nuevos. Los capitales netos pueden diferir; se comparan ganancias, no valores finales.',8)
     y=wrap(margin,y+4,'Resultados históricos e hipotéticos; no garantizan rendimientos futuros. Información ilustrativa de la cartera, no constituye una recomendación de inversión. Revisar con el asesor y la auditoría de movimientos.',8)
     rule(808);txt(margin,824,'Comparador CEDEARs  |  Informe de rendimiento',8,GRAY);txt(right,824,'1 / 1',8,GRAY,False,'right')

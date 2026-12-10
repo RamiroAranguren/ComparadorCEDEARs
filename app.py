@@ -5,18 +5,17 @@ import pandas as pd
 import numpy as np
 import streamlit as st
 import altair as alt
-from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas
+from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas, ordered_results, benchmark_rows
 from engine import parse_movements,candidates,reconcile,usd_rows,calculate,clean_series
 from providers import mep_history,etf_history
-from cedear_catalog import load_catalog, classify_candidates
+from cedear_catalog import load_catalog, classify_candidates, selected_defaults
 from holdings_ocr import recognize_holdings
 from ui_state import update_source, editor_seed, remember_table, empty_holdings, input_digest
 
 st.set_page_config(page_title='CEDEARs | Comparador',layout='wide',initial_sidebar_state='collapsed')
 st.markdown('''<style>.block-container{max-width:1100px;padding-top:2rem} [data-testid="stMetric"]{border:1px solid #dbe2ea;border-radius:10px;padding:14px} h1{letter-spacing:-.035em} [data-testid="stVerticalBlockBorderWrapper"]{border-radius:12px} .section-heading{font-size:1.25rem;font-weight:650;color:#194A79;margin:0 0 .3rem} [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="collapsedControl"]{display:none!important}</style>''',unsafe_allow_html=True)
 st.title('Comparador de carteras CEDEARs')
-st.caption('Cartera real vs. SPY y RSP · USD MEP · v0.9 · Piloto web')
-st.caption('Solo archivos anonimizados. La aplicación procesa los datos en la sesión del servidor y no guarda los archivos en una base de clientes. No cargar información identificatoria.')
+
 
 def secret(name):
     try: return st.secrets.get(name,os.getenv(name,''))
@@ -36,7 +35,10 @@ def reset_analysis():
     for key in list(st.session_state):
         del st.session_state[key]
 st.button('Nuevo análisis · borrar datos cargados',on_click=reset_analysis,help='Usá este botón cuando cambies de cliente.')
-period=st.radio('Tipo de análisis',['Desde el inicio de la inversión','Desde una fecha específica'],horizontal=True,key='analysis_mode').startswith('Desde una fecha')
+with st.container(border=True):
+    st.subheader('Tipo de análisis')
+    period=st.radio('Elegí cómo analizar la cartera',['Desde el inicio de la inversión','Desde una fecha específica'],horizontal=False,key='analysis_mode',label_visibility='collapsed').startswith('Desde una fecha')
+    st.caption('Desde el inicio: una tenencia final y todos los movimientos. Desde una fecha específica: tenencia inicial, tenencia final y movimientos del período.')
 today=datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).date()
 last=today if datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).hour>=19 else today-timedelta(days=1)
 while last.weekday()>4: last-=timedelta(days=1)
@@ -180,36 +182,35 @@ st.divider()
 st.subheader('3 · Conciliación y cálculo')
 if raw is None or h is None or (period and opening is None) or not date_ok:
     st.info('Completá o corregí los datos indicados arriba. Las otras cargas se mantienen.')
+    st.button('Calcular comparación',type='primary',use_container_width=True,disabled=True,key='blocked_inputs')
     st.session_state.pop('result_signature',None)
     st.stop()
 cs=candidates(raw)
 required=set(h.index)|(set(opening.index) if opening is not None else set())
-with st.spinner('Identificando CEDEARs negociados...'):
+try:
     catalog,coverage=load_catalog()
+except Exception:
+    catalog=[]
+    st.warning('No se pudo leer la base de CEDEARs. Seleccioná manualmente los CEDEARs que no aparecen en las tenencias.')
 auto,unknown=classify_candidates(cs,required,catalog)
-st.markdown('**Identificación de CEDEARs**')
-st.caption('Padrones: '+ ' · '.join(f'{name}: {n} símbolos' if n else f'{name}: no disponible' for name,n in coverage.items()))
-if any(n==0 for n in coverage.values()):
-    st.warning('Padrón incompleto o no disponible. Revisá los tickers sin identificar.')
-st.caption('CEDEARs adicionales identificados automáticamente: '+(', '.join(auto) or 'ninguno'))
-def review_selection(key,label,options):
-    saved=set(st.session_state.get(key+'_saved',[]))
-    options=list(options)
-    if key not in st.session_state or st.session_state.get(key+'_options')!=options:
-        st.session_state[key]=sorted(saved&set(options))
-    st.session_state[key+'_options']=options
-    chosen=st.multiselect(label,options,key=key)
-    st.session_state[key+'_saved']=sorted((saved-set(options))|set(chosen))
-    return set(chosen)
-if unknown:
-    st.warning('Revisá los tickers no reconocidos: pueden incluir CEDEARs históricos o símbolos en otra moneda.')
-manual=review_selection('unknown_cedears','Agregar CEDEARs no reconocidos',unknown)
-with st.expander('Revisar identificación automática'):
-    excluded=review_selection('auto_excluded','Excluir coincidencias que no correspondan a CEDEARs',auto)
-selected=sorted(required|(set(auto)-excluded)|manual)
+st.markdown('**CEDEARs incluidos en el análisis**')
+st.caption('Los de las tenencias inicial y final se incluyen siempre: '+(', '.join(sorted(required)) or 'ninguno'))
+options=sorted(set(cs)-required)
+st.caption('Los CEDEARs reconocidos en los movimientos se seleccionan automáticamente. Podés quitar una coincidencia incorrecta o agregar un CEDEAR histórico que no haya sido identificado.')
+key='additional_cedears'
+prev=st.session_state.get(key+'_saved')
+prev_options=st.session_state.get(key+'_options')
+if key not in st.session_state or prev_options!=options:
+    st.session_state[key]=selected_defaults(cs,required,catalog,prev,prev_options)
+extras=st.multiselect('CEDEARs adicionales de los movimientos',options,key=key,help='Los seleccionados automáticamente incluyen CEDEARs comprados y vendidos en su totalidad. Revisá los demás instrumentos y agregá solo CEDEARs.')
+# Persist across changes of dates, even when candidates temporarily disappear.
+st.session_state[key+'_saved']=sorted((set(prev or [])-set(options))|set(extras))
+st.session_state[key+'_options']=options
+selected=sorted(required|set(extras))
 not_included=sorted(set(cs)-set(selected))
-if not_included: st.caption('Instrumentos no incluidos: '+', '.join(not_included))
-classification=pd.DataFrame([{'ticker':ticker,'clasificacion':('Tenencia inicial/final' if ticker in required else 'Padrón oficial' if ticker in auto else 'Sin coincidencia exacta'),'incluido':ticker in selected} for ticker in sorted(set(cs)|required)])
+if not_included:
+    st.caption('No incluidos: '+', '.join(not_included)+'. Si alguno es un CEDEAR, agregalo en el selector de arriba.')
+classification=pd.DataFrame([{'ticker':ticker,'clasificacion':('Tenencia inicial/final' if ticker in required else 'BYMA 30/11/2026' if ticker in auto else 'Sin coincidencia exacta'),'incluido':ticker in selected} for ticker in sorted(set(cs)|required)])
 if not selected:
     st.info('Seleccioná los CEDEARs negociados.')
     st.session_state.pop('result_signature',None);st.stop()
@@ -224,13 +225,10 @@ if (check.diferencia.abs()>1e-6).any():
     st.session_state.pop('result_signature',None);st.stop()
 st.success('Nominales conciliados.')
 signature=input_digest(str(opening_date),str(valuation),hashlib.sha256(file.getvalue()).hexdigest() if file is not None and not no_moves else 'no_moves',h.sort_index().to_csv(),opening.sort_index().to_csv() if opening is not None else '',','.join(selected),','.join(not_included),','.join(auto))
-if st.session_state.get('confirmation_signature')!=signature:
-    st.session_state.confirm_current=False
-    st.session_state.confirmation_signature=signature
+if st.session_state.get('result_signature')!=signature:
     st.session_state.pop('result_signature',None)
-confirmed=st.checkbox('Confirmo fechas, nominales y precios; revisé los instrumentos excluidos y todos los CEDEARs negociados.',key='confirm_current')
-if not confirmed: st.session_state.pop('result_signature',None)
-run=st.button('Calcular comparación',type='primary',use_container_width=True,disabled=not confirmed)
+st.caption('Revisá que las fechas, los precios de las tenencias y los CEDEARs incluidos sean correctos.')
+run=st.button('Calcular comparación',type='primary',use_container_width=True)
 if not run and st.session_state.get('result_signature')!=signature: st.stop()
 if run:
     st.session_state.pop('result_signature',None)
@@ -270,6 +268,7 @@ else:
 st.divider()
 st.subheader('4 · Resultados')
 result,report_start=period_metrics(result,ledger,audit,valuation,opening_date)
+result=ordered_results(result)
 r=result.iloc[0]
 st.caption(f'{report_start:%d/%m/%Y} al {valuation:%d/%m/%Y} · USD MEP · MEP final {mep.loc[valuation]:,.2f}')
 if period: st.caption(f'Tenencia inicial {usd(r.capital_inicial)} · MEP inicial {mep.loc[opening_date]:,.2f}')
@@ -279,8 +278,8 @@ with st.container(border=True):
     m[0].metric('Capital neto invertido',usd(r.capital_neto))
     m[1].metric('Tenencia final',usd(r.valor_final))
     m[2].metric('Resultado económico',usd(r.resultado,True))
-    m[3].metric('Retorno del período (TIR)',pct(r.tir_periodo,True))
-    st.caption(f'Dividendos netos cobrados: {usd(r.dividendos)} · Retorno ponderado por dinero, no anualizado.')
+    m[3].metric('Rendimiento del período',pct(r.tir_periodo,True))
+    st.caption(f'Dividendos netos cobrados: {usd(r.dividendos)} · Considera cuándo se realizaron las compras, ventas y cobros. No anualizado.')
     st.markdown('**Resultado económico por estrategia · USD**')
     chart=result[['estrategia','resultado']].copy()
     chart['serie']=np.where(chart.estrategia=='Cartera real','Cartera real','Benchmark')
@@ -294,9 +293,9 @@ with st.container(border=True):
     ).properties(height=210)
     st.altair_chart(bars,use_container_width=True)
     st.markdown('**Diferencia de la cartera real frente a cada benchmark**')
-    delta_cols=st.columns(4)
-    for i,(name,d) in enumerate(real_deltas(result)):
-        delta_cols[i].metric(name,usd(d,True))
+    # Same named records feed chart, comparison and PDF.
+    comparison=pd.DataFrame([{'Estrategia':name,'Resultado del benchmark':usd(gain,True),'Diferencia de la cartera real':usd(delta,True)} for name,gain,delta in benchmark_rows(result)])
+    st.dataframe(comparison,hide_index=True,use_container_width=True)
     st.caption('Un valor positivo significa que la cartera real obtuvo una ganancia mayor (o pérdida menor); un valor negativo, lo contrario. Se comparan resultados económicos, no solo tenencias finales.')
     st.markdown('**Principales contribuciones al resultado**')
     pos,neg=leaders(attrib)
@@ -317,7 +316,7 @@ with st.container(border=True):
 with st.expander('Detalle de resultados y posiciones'):
     show=result[['estrategia','capital_neto','valor_final','resultado','diferencia_vs_real','retorno_simple','tir_periodo','tir']].copy()
     show['diferencia_cartera']= -show.pop('diferencia_vs_real')
-    st.dataframe(show[['estrategia','capital_neto','valor_final','resultado','diferencia_cartera','retorno_simple','tir_periodo','tir']],hide_index=True,use_container_width=True,column_config={'estrategia':'Estrategia','capital_neto':st.column_config.NumberColumn('Capital neto USD',format='%.2f'),'valor_final':st.column_config.NumberColumn('Posición final USD',format='%.2f'),'resultado':st.column_config.NumberColumn('Ganancia USD',format='%.2f'),'diferencia_cartera':st.column_config.NumberColumn('Cartera real menos benchmark USD',format='%.2f'),'retorno_simple':st.column_config.NumberColumn('Retorno simple',format='percent'),'tir_periodo':st.column_config.NumberColumn('TIR del período',format='percent'),'tir':st.column_config.NumberColumn('TIR anualizada',format='percent')})
+    st.dataframe(show[['estrategia','capital_neto','valor_final','resultado','diferencia_cartera','retorno_simple','tir_periodo','tir']],hide_index=True,use_container_width=True,column_config={'estrategia':'Estrategia','capital_neto':st.column_config.NumberColumn('Capital neto USD',format='%.2f'),'valor_final':st.column_config.NumberColumn('Posición final USD',format='%.2f'),'resultado':st.column_config.NumberColumn('Ganancia USD',format='%.2f'),'diferencia_cartera':st.column_config.NumberColumn('Cartera real menos benchmark USD',format='%.2f'),'retorno_simple':st.column_config.NumberColumn('Retorno simple',format='percent'),'tir_periodo':st.column_config.NumberColumn('Rendimiento del período',format='percent'),'tir':st.column_config.NumberColumn('TIR anualizada',format='percent')})
     st.caption('TIR del período: calculada directamente con los flujos de cada estrategia y su horizonte efectivo, sin anualizar. N/D o vacío = no hay una raíz única identificada o el horizonte es insuficiente. El capital neto de Buy & Hold puede diferir por efectivo residual.')
     a,bcol=st.columns(2)
     with a:
