@@ -45,3 +45,6 @@ Vista de resultados con capital neto, tenencia final, resultado económico, TIR 
 
 ## v1.0 — Padrón BYMA local y simplificación
 Padrón suministrado por el administrador: CEDEARs Negociables en BYMA, actualizado 30/11/2026. 454 registros, 453 símbolos únicos; XLU duplicado en el documento original. Se usa el código BYMA exacto sin inferir sufijos D/C ni unificar cambios históricos. Selector único de CEDEARs adicionales, preseleccionado según padrón; las tenencias son obligatorias. Sin confirmación adicional; cálculo habilitado tras conciliación y validación de entradas, cotizaciones exactas se comprueban al calcular. PDF sin marca, rendimiento del período y comparación por identidad de estrategia, con resultado del benchmark y diferencial separados. Motor financiero intacto. No se agregaron cotizaciones MEP ni cambios de símbolos históricos.
+
+## v1.1 — Retoques UX
+Estados visuales de carga y progreso, textos breves, confirmación de borrado al iniciar nuevo análisis, cálculo deshabilitado en validaciones fallidas y colores semánticos según ganancia/pérdida (también en diferenciales y contribuciones). Datos, clasificación, motor, PDF y auditoría sin cambios de cálculo. Los estados verdes indican datos cargados o conciliados, no validan cotizaciones de mercado ni la exactitud de OCR. Verificar renderizado final en Streamlit.

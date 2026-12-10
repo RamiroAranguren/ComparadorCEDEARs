@@ -177,4 +177,12 @@ DDD CEDEAR EMPRESA D 30 0 6,500.0'''
         self.assertAlmostEqual(rows['RSP · Buy & Hold'][1],-2000)
         self.assertEqual(ordered_results(shuffled).iloc[0].estrategia,'Cartera real')
         self.assertTrue(build_pdf(shuffled,a,start,self.idx[-1]).startswith(b'%PDF'))
+    def test_ux_semantic_colors_and_steps(self):
+        from ux import sign_color,chart_color,progress_steps
+        self.assertEqual(sign_color(10),'#18734F')
+        self.assertEqual(sign_color(-10),'#B44141')
+        self.assertEqual(sign_color(float('nan')),sign_color(0))
+        self.assertNotEqual(chart_color('Cartera real',10),chart_color('SPY · Flujos',10))
+        self.assertEqual(progress_steps(True,False,True,False,True),[('Fechas','ready'),('Movimientos','pending'),('Tenencia inicial','pending'),('Tenencia final','ready')])
+        self.assertNotIn('Tenencia inicial',dict(progress_steps(True,True,False,False,True)))
 if __name__=='__main__':unittest.main()

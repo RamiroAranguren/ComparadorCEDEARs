@@ -1,4 +1,6 @@
 import os, io, hashlib
+from html import escape
+from ux import sign_color, chart_color, status_style, progress_steps
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import pandas as pd
@@ -13,8 +15,37 @@ from holdings_ocr import recognize_holdings
 from ui_state import update_source, editor_seed, remember_table, empty_holdings, input_digest
 
 st.set_page_config(page_title='CEDEARs | Comparador',layout='wide',initial_sidebar_state='collapsed')
-st.markdown('''<style>.block-container{max-width:1100px;padding-top:2rem} [data-testid="stMetric"]{border:1px solid #dbe2ea;border-radius:10px;padding:14px} h1{letter-spacing:-.035em} [data-testid="stVerticalBlockBorderWrapper"]{border-radius:12px} .section-heading{font-size:1.25rem;font-weight:650;color:#194A79;margin:0 0 .3rem} [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="collapsedControl"]{display:none!important}</style>''',unsafe_allow_html=True)
+st.markdown('''<style>
+.block-container{max-width:1100px;padding-top:2.1rem;padding-bottom:3rem}
+h1{letter-spacing:-.035em;font-size:2.15rem!important}
+[data-testid="stVerticalBlockBorderWrapper"]{border-radius:12px}
+[data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="collapsedControl"]{display:none!important}
+div[data-testid="stFileUploaderDropzone"]{border:1px dashed #91a9bc;border-radius:10px;background:#f4f8fc}
+div[data-testid="stRadio"] label{font-size:1rem}
+.ux-status{display:flex;align-items:center;gap:.5rem;border-radius:8px;padding:.55rem .8rem;font-size:.86rem;font-weight:600;line-height:1.35}
+.ux-metric{padding:13px 14px;border:1px solid #d8e1ea;border-radius:10px;background:#fff;min-height:97px}
+.ux-metric-label{font-size:.82rem;font-weight:600;color:#526679;line-height:1.3}
+.ux-metric-value{font-size:clamp(1.15rem,2.05vw,1.65rem);font-weight:750;letter-spacing:-.035em;margin-top:.45rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ux-progress{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0 .7rem}
+.ux-step{padding:.38rem .7rem;border-radius:6px;font-weight:600;font-size:.82rem;white-space:normal}
+</style>''',unsafe_allow_html=True)
 st.title('Comparador de carteras CEDEARs')
+
+def status(kind,label):
+    color,bg,mark=status_style(kind)
+    st.markdown(f'<div class="ux-status" style="background:{bg};color:{color}"><span>{mark}</span><span>{escape(str(label))}</span></div>',unsafe_allow_html=True)
+
+def metric_tile(col,label,value,signal=None):
+    color=sign_color(signal) if signal is not None else '#193B59'
+    col.markdown(f'<div class="ux-metric"><div class="ux-metric-label">{escape(label)}</div><div class="ux-metric-value" style="color:{color}">{escape(value)}</div></div>',unsafe_allow_html=True)
+
+def progress_bar(items):
+    pieces=[]
+    for label,kind in items:
+        color,bg,mark=status_style(kind)
+        pieces.append(f'<span class="ux-step" style="background:{bg};color:{color}">{mark} {escape(label)}</span>')
+    st.markdown('<div class="ux-progress">'+''.join(pieces)+'</div>',unsafe_allow_html=True)
+
 
 
 def secret(name):
@@ -34,11 +65,13 @@ def reset_analysis():
     # Only explicit reset clears the whole session. No disk persistence.
     for key in list(st.session_state):
         del st.session_state[key]
-st.button('Nuevo análisis · borrar datos cargados',on_click=reset_analysis,help='Usá este botón cuando cambies de cliente.')
+with st.popover('Nuevo análisis',use_container_width=False):
+    st.caption('Borra los archivos y resultados de esta sesión.')
+    st.button('Borrar y comenzar de nuevo',on_click=reset_analysis,key='reset_confirm')
 with st.container(border=True):
     st.subheader('Tipo de análisis')
     period=st.radio('Elegí cómo analizar la cartera',['Desde el inicio de la inversión','Desde una fecha específica'],horizontal=False,key='analysis_mode',label_visibility='collapsed').startswith('Desde una fecha')
-    st.caption('Desde el inicio: una tenencia final y todos los movimientos. Desde una fecha específica: tenencia inicial, tenencia final y movimientos del período.')
+    st.caption('Necesitás '+('dos tenencias y los movimientos del período.' if period else 'los movimientos históricos y la tenencia final.'))
 today=datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).date()
 last=today if datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).hour>=19 else today-timedelta(days=1)
 while last.weekday()>4: last-=timedelta(days=1)
@@ -56,7 +89,7 @@ with st.container(border=True):
         valuation=pd.Timestamp(c2.date_input('Fecha final (cierre)',value=last,min_value=min_date,max_value=last,key='valuation_widget'))
     else:
         valuation=pd.Timestamp(st.date_input('Fecha final (cierre)',value=last,min_value=min_date,max_value=last,key='valuation_widget'))
-    st.caption('Las tenencias deben corresponder al cierre de las fechas elegidas. Los datos cargados se conservan si modificás las fechas; revisá que sigan correspondiendo.')
+    st.caption('Usá las tenencias al cierre de las fechas elegidas.')
 date_ok=not period or opening_date<valuation
 if not date_ok: st.error('La fecha inicial debe ser anterior a la final. Podés corregirla sin volver a cargar los archivos.')
 cols=['ticker','nominales','precio_ars']
@@ -66,21 +99,23 @@ file=None
 no_moves=False
 with st.container(border=True):
     st.subheader('1 · Movimientos')
-    st.caption('Cargá el Excel completo de Balanz. Se filtra automáticamente por el período elegido.')
+    st.caption('Excel de movimientos completo o del período.')
     file=st.file_uploader('Excel de movimientos Balanz',type=['xlsx'],key='movement_upload')
     if period:
         with st.expander('Opciones especiales'):
             no_moves=st.checkbox('No hubo movimientos ni dividendos durante el período',key='no_moves')
     if file is None and not no_moves:
-        st.info('Cargá o arrastrá el Excel. Podés ingresar las tenencias mientras tanto.')
+        status('pending','Pendiente · cargá el Excel')
     else:
         try:
             raw=parse_movements(pd.DataFrame(columns=['Concertacion','Tipo','Descripcion','Ticker','Cantidad','Precio','Moneda','Importe']) if no_moves else pd.read_excel(file))
             total_rows=len(raw); all_candidates=candidates(raw)
             raw=raw[raw.fecha<=valuation].copy()
             if period: raw=raw[raw.fecha>opening_date].copy()
-            if no_moves: st.caption('Período declarado sin movimientos. El Excel, si está cargado, se conserva pero no se utiliza.')
-            else: st.success(f'{file.name} · {len(raw):,} movimientos en el período · {total_rows-len(raw):,} fuera del período')
+            if no_moves: status('ready','Sin movimientos declarados')
+            else:
+                status('ready',f'Excel cargado · {len(raw):,} registros en el período')
+                if total_rows-len(raw): st.caption(f'{total_rows-len(raw):,} registros fuera del período (no incluidos).')
         except Exception as e:
             st.error(f'No se pudo leer el Excel: {e}')
             raw=None
@@ -101,7 +136,7 @@ def holdings_input(label,slot,date):
                 # Keep seen hashes so an already-present upload cannot repopulate
                 # a cleared table. Re-upload or edit manually to load again.
         if no_holdings:
-            st.caption('Tenencia declarada en cero. Los datos anteriores quedan conservados si desmarcás esta opción.')
+            status('ready','Tenencia declarada en cero')
             return empty_holdings().set_index('ticker')
         method_key=k+'_method'
         if method_key not in st.session_state: st.session_state[method_key]=state.get('method','Pegar captura')
@@ -113,7 +148,7 @@ def holdings_input(label,slot,date):
                 from PIL import Image
                 if method=='Pegar captura':
                     from streamlit_paste_button import paste_image_button
-                    st.caption('Copiá solo las filas de CEDEARs (Win + Shift + S) y presioná el botón.')
+                    st.caption('Copiá las filas de CEDEARs (Win + Shift + S).')
                     pasted=paste_image_button('Pegar captura de Balanz',key=k+'_paste',background_color='#285880',errors='raise')
                     image=pasted.image_data
                 else:
@@ -138,7 +173,7 @@ def holdings_input(label,slot,date):
             except Exception:
                 st.warning('No se pudo leer la captura. Se conserva la tabla anterior; probá otra imagen o ingresá los datos manualmente.')
         else:
-            st.caption('Pegá tres columnas: ticker, nominales y precio en pesos, o cargá un Excel/CSV.')
+            st.caption('Pegá ticker, nominales y precio en pesos, o cargá un archivo.')
             hf=st.file_uploader('Archivo de tenencias (opcional)',type=['csv','xlsx'],key=k+'_table_upload')
             if hf is not None:
                 try:
@@ -153,7 +188,7 @@ def holdings_input(label,slot,date):
         if state['image'] is not None:
             with st.expander('Ver captura cargada'): st.image(state['image'])
         for notice in state['warnings']: st.warning(notice)
-        st.markdown('**Revisar nominales y precios**')
+        st.markdown('**Nominales y precios**')
         ek=k+'_editor_'+str(state['version'])
         # If Streamlit cleaned the editor widget (e.g. mode switch), restore
         # the last edited table as its base, not the original OCR result.
@@ -168,20 +203,21 @@ def holdings_input(label,slot,date):
             h=h.set_index('ticker')
         except Exception as e: st.error(str(e));return None
         if h.empty:
-            st.info('Ingresá la tenencia. Si no había posiciones, usá Opciones especiales.')
+            status('pending','Pendiente · cargá o ingresá la tenencia')
             return None
-        st.caption(f'{len(h)} posiciones · Valor ingresado: ARS {(h.nominales*h.precio_ars).sum():,.2f}')
+        status('review' if state['warnings'] else 'ready',f'{len(h)} posiciones · ARS {(h.nominales*h.precio_ars).sum():,.2f}'+(' · Revisar lectura' if state['warnings'] else ' · Datos cargados'))
         return h
 st.subheader('2 · Tenencias')
-st.caption('Usá precios en pesos de cada fecha. Podés editar las tablas sin volver a cargar imágenes.')
+st.caption('Precios en pesos al cierre. Tablas editables.')
 opening=holdings_input('2.1 · Tenencia inicial','initial',opening_date) if period else None
 h=holdings_input('2.2 · Tenencia final' if period else 'Tenencia final','final',valuation)
 # Validate only AFTER every input section is rendered. Never stop in a date,
 # movement or holdings error before the independent sections have appeared.
 st.divider()
 st.subheader('3 · Conciliación y cálculo')
+progress_bar(progress_steps(date_ok,raw is not None,period,opening is not None,h is not None))
 if raw is None or h is None or (period and opening is None) or not date_ok:
-    st.info('Completá o corregí los datos indicados arriba. Las otras cargas se mantienen.')
+    st.caption('Completá los campos pendientes o corregí los errores.')
     st.button('Calcular comparación',type='primary',use_container_width=True,disabled=True,key='blocked_inputs')
     st.session_state.pop('result_signature',None)
     st.stop()
@@ -194,42 +230,46 @@ except Exception:
     st.warning('No se pudo leer la base de CEDEARs. Seleccioná manualmente los CEDEARs que no aparecen en las tenencias.')
 auto,unknown=classify_candidates(cs,required,catalog)
 st.markdown('**CEDEARs incluidos en el análisis**')
-st.caption('Los de las tenencias inicial y final se incluyen siempre: '+(', '.join(sorted(required)) or 'ninguno'))
+st.caption(f'{len(required)} CEDEARs de las tenencias, incluidos automáticamente.')
 options=sorted(set(cs)-required)
-st.caption('Los CEDEARs reconocidos en los movimientos se seleccionan automáticamente. Podés quitar una coincidencia incorrecta o agregar un CEDEAR histórico que no haya sido identificado.')
+
 key='additional_cedears'
 prev=st.session_state.get(key+'_saved')
 prev_options=st.session_state.get(key+'_options')
 if key not in st.session_state or prev_options!=options:
     st.session_state[key]=selected_defaults(cs,required,catalog,prev,prev_options)
-extras=st.multiselect('CEDEARs adicionales de los movimientos',options,key=key,help='Los seleccionados automáticamente incluyen CEDEARs comprados y vendidos en su totalidad. Revisá los demás instrumentos y agregá solo CEDEARs.')
+extras=st.multiselect('CEDEARs adicionales (incluye los vendidos)',options,key=key,help='Preseleccionados por el padrón de BYMA. Agregá o quitá instrumentos si corresponde.')
 # Persist across changes of dates, even when candidates temporarily disappear.
 st.session_state[key+'_saved']=sorted((set(prev or [])-set(options))|set(extras))
 st.session_state[key+'_options']=options
 selected=sorted(required|set(extras))
 not_included=sorted(set(cs)-set(selected))
 if not_included:
-    st.caption('No incluidos: '+', '.join(not_included)+'. Si alguno es un CEDEAR, agregalo en el selector de arriba.')
+    st.caption('No incluidos (revisar si corresponde): '+', '.join(not_included))
 classification=pd.DataFrame([{'ticker':ticker,'clasificacion':('Tenencia inicial/final' if ticker in required else 'BYMA 30/11/2026' if ticker in auto else 'Sin coincidencia exacta'),'incluido':ticker in selected} for ticker in sorted(set(cs)|required)])
 if not selected:
-    st.info('Seleccioná los CEDEARs negociados.')
+    status('pending','Seleccioná los CEDEARs negociados')
+    st.button('Calcular comparación',type='primary',use_container_width=True,disabled=True,key='blocked_selection')
     st.session_state.pop('result_signature',None);st.stop()
 st.caption('Incluidos: '+', '.join(selected))
 try: rows,check=reconcile(raw,selected,h,opening=opening)
 except Exception as e:
-    st.error(str(e));st.session_state.pop('result_signature',None);st.stop()
+    st.error(str(e));st.button('Calcular comparación',type='primary',use_container_width=True,disabled=True,key='blocked_error');st.session_state.pop('result_signature',None);st.stop()
 with st.expander('Conciliación de nominales',expanded=bool((check.diferencia.abs()>1e-6).any())):
     st.dataframe(check,use_container_width=True)
 if (check.diferencia.abs()>1e-6).any():
-    st.error('La tenencia no concilia. Revisá fechas, capturas y movimientos. Los datos cargados se conservan.')
+    st.error('Los nominales no concilian. Revisá la tabla de arriba.')
+    st.button('Calcular comparación',type='primary',use_container_width=True,disabled=True,key='blocked_reconcile')
     st.session_state.pop('result_signature',None);st.stop()
-st.success('Nominales conciliados.')
+status('ready','Nominales conciliados · listo para calcular')
 signature=input_digest(str(opening_date),str(valuation),hashlib.sha256(file.getvalue()).hexdigest() if file is not None and not no_moves else 'no_moves',h.sort_index().to_csv(),opening.sort_index().to_csv() if opening is not None else '',','.join(selected),','.join(not_included),','.join(auto))
 if st.session_state.get('result_signature')!=signature:
     st.session_state.pop('result_signature',None)
-st.caption('Revisá que las fechas, los precios de las tenencias y los CEDEARs incluidos sean correctos.')
+st.caption('Revisá precios y CEDEARs incluidos antes de calcular.')
 run=st.button('Calcular comparación',type='primary',use_container_width=True)
-if not run and st.session_state.get('result_signature')!=signature: st.stop()
+if not run and st.session_state.get('result_signature')!=signature:
+    st.caption('Calculá para ver los resultados actualizados.')
+    st.stop()
 if run:
     st.session_state.pop('result_signature',None)
     try:
@@ -275,38 +315,43 @@ if period: st.caption(f'Tenencia inicial {usd(r.capital_inicial)} · MEP inicial
 with st.container(border=True):
     st.markdown('**Resumen de la cartera real**')
     m=st.columns(4)
-    m[0].metric('Capital neto invertido',usd(r.capital_neto))
-    m[1].metric('Tenencia final',usd(r.valor_final))
-    m[2].metric('Resultado económico',usd(r.resultado,True))
-    m[3].metric('Rendimiento del período',pct(r.tir_periodo,True))
-    st.caption(f'Dividendos netos cobrados: {usd(r.dividendos)} · Considera cuándo se realizaron las compras, ventas y cobros. No anualizado.')
+    metric_tile(m[0],'Capital neto invertido',usd(r.capital_neto))
+    metric_tile(m[1],'Tenencia final',usd(r.valor_final))
+    metric_tile(m[2],'Resultado económico',usd(r.resultado,True),r.resultado)
+    metric_tile(m[3],'Rendimiento del período',pct(r.tir_periodo,True),r.tir_periodo)
+    st.caption(f'Dividendos netos: {usd(r.dividendos)} · Rendimiento no anualizado.')
     st.markdown('**Resultado económico por estrategia · USD**')
     chart=result[['estrategia','resultado']].copy()
-    chart['serie']=np.where(chart.estrategia=='Cartera real','Cartera real','Benchmark')
+    chart['color']=[chart_color(n,v) for n,v in zip(chart.estrategia,chart.resultado)]
     chart['etiqueta']=chart.resultado.map(lambda v: usd(v,True))
     order=chart.estrategia.tolist()
     bars=alt.Chart(chart).mark_bar(cornerRadius=3).encode(
         x=alt.X('resultado:Q',title='Ganancia o pérdida (USD)',scale=alt.Scale(zero=True)),
         y=alt.Y('estrategia:N',sort=order,title=None,axis=alt.Axis(labelLimit=200)),
-        color=alt.Color('serie:N',scale=alt.Scale(domain=['Cartera real','Benchmark'],range=['#285880','#91A9BC']),legend=None),
+        color=alt.Color('color:N',scale=None,legend=None),
         tooltip=[alt.Tooltip('estrategia:N',title='Estrategia'),alt.Tooltip('etiqueta:N',title='Resultado económico')]
     ).properties(height=210)
-    st.altair_chart(bars,use_container_width=True)
+    zero=alt.Chart(pd.DataFrame({'x':[0]})).mark_rule(color='#526679',strokeWidth=1).encode(x='x:Q')
+    st.altair_chart(bars+zero,use_container_width=True)
+    st.caption('Verde: ganancia · Rojo: pérdida · La cartera real se destaca con un tono más intenso.')
     st.markdown('**Diferencia de la cartera real frente a cada benchmark**')
     # Same named records feed chart, comparison and PDF.
-    comparison=pd.DataFrame([{'Estrategia':name,'Resultado del benchmark':usd(gain,True),'Diferencia de la cartera real':usd(delta,True)} for name,gain,delta in benchmark_rows(result)])
-    st.dataframe(comparison,hide_index=True,use_container_width=True)
-    st.caption('Un valor positivo significa que la cartera real obtuvo una ganancia mayor (o pérdida menor); un valor negativo, lo contrario. Se comparan resultados económicos, no solo tenencias finales.')
+    comparison=pd.DataFrame([{'Estrategia':name,'Resultado del benchmark':gain,'Diferencia de la cartera real':delta} for name,gain,delta in benchmark_rows(result)])
+    signed_cols=['Resultado del benchmark','Diferencia de la cartera real']
+    styled=comparison.style.format({k:lambda v:usd(v,True) for k in signed_cols}).map(lambda v:f'color: {sign_color(v)}; font-weight: 650',subset=signed_cols)
+    st.dataframe(styled,hide_index=True,use_container_width=True)
+    st.caption('Diferencia positiva: la cartera real ganó más o perdió menos. Se comparan ganancias, no tenencias.')
     st.markdown('**Principales contribuciones al resultado**')
     pos,neg=leaders(attrib)
     pcol,ncol=st.columns(2)
     for col,title,items in [(pcol,'Mayores aportes',pos),(ncol,'Mayores detracciones',neg)]:
         with col:
-            st.caption(title)
+            st.markdown('**'+title+'**')
             if items:
-                st.dataframe(pd.DataFrame([{'CEDEAR':t,'Resultado USD':usd(v,True)} for t,v in items]),hide_index=True,use_container_width=True)
+                contribution=pd.DataFrame([{'CEDEAR':t,'Resultado USD':v} for t,v in items])
+                st.dataframe(contribution.style.format({'Resultado USD':lambda v:usd(v,True)}).map(lambda v:f'color: {sign_color(v)}; font-weight: 650',subset=['Resultado USD']),hide_index=True,use_container_width=True)
             else: st.caption('Sin contribuciones de este signo.')
-    st.caption('Benchmarks con dividendos brutos reinvertidos y comisión hipotética de 0,50% por compra o venta, sin IVA adicional. Sin comisión sobre capital inicial ya constituido.')
+    st.caption('Benchmarks: comisión hipotética 0,50% por operación; dividendos brutos reinvertidos. Sin IVA adicional ni comisión inicial.')
     try:
         pdf=build_pdf(result,attrib,report_start,valuation,fee)
         st.download_button('Descargar informe PDF para el cliente',pdf,file_name=f'informe_cedears_{valuation:%Y%m%d}.pdf',mime='application/pdf',type='primary',use_container_width=True,on_click='ignore')
