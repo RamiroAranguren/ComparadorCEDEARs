@@ -7,7 +7,7 @@ import pandas as pd
 import numpy as np
 import streamlit as st
 import altair as alt
-from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas, ordered_results, benchmark_rows
+from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas, ordered_results, benchmark_rows, performance_table
 from engine import parse_movements,candidates,reconcile,usd_rows,calculate,clean_series
 from providers import mep_history,etf_history
 from cedear_catalog import load_catalog
@@ -326,13 +326,13 @@ with st.container(border=True):
     zero=alt.Chart(pd.DataFrame({'x':[0]})).mark_rule(color='#526679',strokeWidth=1).encode(x='x:Q')
     st.altair_chart(bars+zero,use_container_width=True)
     st.caption('Verde: ganancia · Rojo: pérdida · La cartera real se destaca con un tono más intenso.')
-    st.markdown('**Diferencia de la cartera real frente a cada benchmark**')
+    st.markdown('**Rendimiento y resultado por estrategia**')
     # Same named records feed chart, comparison and PDF.
-    comparison=pd.DataFrame([{'Estrategia':name,'Resultado del benchmark':gain,'Diferencia de la cartera real':delta} for name,gain,delta in benchmark_rows(result)])
-    signed_cols=['Resultado del benchmark','Diferencia de la cartera real']
-    styled=comparison.style.format({k:lambda v:usd(v,True) for k in signed_cols}).map(lambda v:f'color: {sign_color(v)}; font-weight: 650',subset=signed_cols)
+    comparison=performance_table(result)
+    signed_cols=['Rendimiento del período','Resultado USD','Diferencia de la cartera real']
+    styled=comparison.style.format({'Rendimiento del período':lambda v:pct(v,True),'Resultado USD':lambda v:usd(v,True),'Diferencia de la cartera real':lambda v:usd(v,True)},na_rep='—').map(lambda v:f'color: {sign_color(v)}; font-weight: 650',subset=signed_cols)
     st.dataframe(styled,hide_index=True,use_container_width=True)
-    st.caption('Diferencia positiva: la cartera real ganó más o perdió menos. Se comparan ganancias, no tenencias.')
+    st.caption('Rendimientos no anualizados, ajustados por los flujos de cada estrategia. Diferencia positiva: la cartera real ganó más o perdió menos.')
     st.markdown('**Principales contribuciones al resultado**')
     pos,neg=leaders(attrib)
     pcol,ncol=st.columns(2)

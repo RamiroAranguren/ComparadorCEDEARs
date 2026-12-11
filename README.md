@@ -51,3 +51,6 @@ Estados visuales de carga y progreso, textos breves, confirmación de borrado al
 
 ## v1.2 — Inclusión determinista de CEDEARs sin tenencia
 Todos los símbolos del padrón presentes en boletos o dividendos del período se incluyen en el motor por defecto, de forma independiente de los valores iniciales de widgets. Las tenencias son obligatorias; solo una exclusión explícita puede retirar un CEDEAR adicional reconocido. Las opciones manuales se acotan al archivo, fechas y universo de símbolos. Se muestra la lista de CEDEARs adicionales reconocidos y los vendidos totalmente incluidos tras conciliar. Auditoría registra el criterio de inclusión. No se cambian los cálculos, el padrón ni las fuentes. Pruebas de selección, flujos económicos de ventas completas en ambos modos y reruns de Streamlit.
+
+## v1.3 — Rendimientos de todas las estrategias
+La tabla comercial y las tarjetas del PDF muestran el rendimiento del período de cada benchmark, sin anualizar y calculado a partir de sus propios flujos, junto a la ganancia USD y diferencial de cartera real. Se conserva la asociación explícita por estrategia. El motor financiero y la fuente de MEP permanecen sin cambios. Se añade una comprobación externa no bloqueante del primer cierre posterior al histórico Refinitiv, sin enviar datos de clientes.

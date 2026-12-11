@@ -260,4 +260,15 @@ if show:
         at.checkbox[0].uncheck().run()
         self.assertFalse(at.exception)
         self.assertEqual(at.text[0].value,'META,MSFT,NVDA')
+    def test_performance_table_named_percentages(self):
+        from reporting import performance_table,STRATEGIES,build_pdf
+        result=pd.DataFrame({'estrategia':STRATEGIES,'resultado':[12500,9800,10300,17200,18400],'tir_periodo':[.125,.098,.103,.172,.184],'capital_neto':[100000]*5,'valor_final':[112500,109800,110300,117200,118400]})
+        shuffled=result.sample(frac=1,random_state=3)
+        table=performance_table(shuffled).set_index('Estrategia')
+        self.assertAlmostEqual(table.loc['SPY · Buy & Hold','Rendimiento del período'],.103)
+        self.assertAlmostEqual(table.loc['RSP · Flujos','Rendimiento del período'],.172)
+        self.assertAlmostEqual(table.loc['RSP · Buy & Hold','Diferencia de la cartera real'],-5900)
+        self.assertTrue(np.isnan(table.loc['Cartera real','Diferencia de la cartera real']))
+        a=pd.DataFrame({'resultado_usd':[12500]},index=['NVDA'])
+        self.assertTrue(build_pdf(shuffled,a,self.idx[0],self.idx[-1]).startswith(b'%PDF'))
 if __name__=='__main__':unittest.main()

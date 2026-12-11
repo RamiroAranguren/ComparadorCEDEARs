@@ -78,6 +78,15 @@ def benchmark_rows(result):
     ordered=ordered_results(result)
     real=float(ordered.iloc[0].resultado)
     return [(str(r.estrategia),float(r.resultado),real-float(r.resultado)) for _,r in ordered.iloc[1:].iterrows()]
+def performance_table(result):
+    """One named row per strategy; the same values feed web and PDF."""
+    ordered=ordered_results(result)
+    real=float(ordered.iloc[0].resultado)
+    return pd.DataFrame([
+        {'Estrategia':r.estrategia,'Rendimiento del período':r.tir_periodo,'Resultado USD':r.resultado,'Diferencia de la cartera real':float('nan') if r.estrategia=='Cartera real' else real-r.resultado}
+        for _,r in ordered.iterrows()
+    ])
+
 def real_deltas(result):
     return [(name,delta) for name,_,delta in benchmark_rows(result)]
 
@@ -132,12 +141,14 @@ def build_pdf(result,attrib,start,end,fee=.005,example=False):
         if abs(vx-zero)>.2: rect(min(vx,zero),y-4,abs(vx-zero),13,BLUE if i==0 else MUTED,r=0)
         txt(right,y+6,usd(value,True),9,shade(value),True,'right',94)
     rule(409)
-    txt(margin,427,'Diferencia de la cartera real frente a los benchmarks',11,NAVY,True)
-    txt(margin,440,'Positivo: la cartera real ganó más; negativo: ganó menos.',8,GRAY)
-    for i,(name,gain,d) in enumerate(benchmark_rows(result)):
+    txt(margin,427,'Rendimiento y resultado de los benchmarks',11,NAVY,True)
+    txt(margin,440,'Rendimientos no anualizados. Diferencia: cartera real menos benchmark.',8,GRAY)
+    for i,(_,row) in enumerate(performance_table(result).iloc[1:].iterrows()):
+        name=row['Estrategia']; gain=row['Resultado USD']; d=row['Diferencia de la cartera real']; ret=row['Rendimiento del período']
         x=margin+(i%2)*(tile+gap); y=450+(i//2)*43
         rect(x,y,tile,39,'#F4F7FA',r=4);txt(x+9,y+11,name,8,GRAY,True,maxw=tile-18)
-        txt(x+9,y+23,'Benchmark: '+usd(gain,True),8,GRAY,maxw=tile-18)
+        txt(x+9,y+23,'Resultado: '+usd(gain,True),8,shade(gain),maxw=tile*.55)
+        txt(x+tile-9,y+23,pct(ret,True),9,shade(ret) if finite(ret) else GRAY,True,'right',tile*.35)
         txt(x+9,y+35,'Diferencia: '+usd(d,True),10,shade(d),True,maxw=tile-18)
     rule(544)
     txt(margin,562,'Principales contribuciones al resultado',11,NAVY,True)
