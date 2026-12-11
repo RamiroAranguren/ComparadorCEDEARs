@@ -24,7 +24,7 @@ def load_catalog():
     454 records, 453 distinct symbols (XLU repeated in source).
     """
     from pathlib import Path
-    d=pd.read_csv(Path(__file__).resolve().parent/'data'/'cedears_byma.csv',dtype=str)
+    d=pd.read_csv(Path(__file__).resolve().parent/'data'/'cedears_byma.csv',dtype=str,keep_default_na=False)
     symbols=sorted(set(d.ticker.str.strip().str.upper()))
     if len(symbols)<400 or not {'META','SPY','RSP'}.issubset(symbols):
         raise ValueError('Padrón local incompleto')
@@ -36,3 +36,13 @@ def selected_defaults(candidates,required,catalog,previous=None,previous_options
     if previous is None: return sorted(auto)
     # Preserve explicit changes; auto-select newly visible recognized symbols.
     return sorted((options&set(previous))|(auto-set(previous_options or [])))
+
+def resolve_selection(candidates,required,catalog,excluded=(),manual=()):
+    """The automatic universe is independent of UI widget defaults."""
+    required=set(required)
+    auto,unknown=classify_candidates(candidates,required,catalog)
+    auto=set(auto); unknown=set(unknown)
+    explicit_exclusions=auto&set(excluded)
+    explicit_additions=unknown&set(manual)
+    selected=required|(auto-explicit_exclusions)|explicit_additions
+    return sorted(selected),sorted(explicit_exclusions),sorted(explicit_additions)

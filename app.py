@@ -10,7 +10,8 @@ import altair as alt
 from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas, ordered_results, benchmark_rows
 from engine import parse_movements,candidates,reconcile,usd_rows,calculate,clean_series
 from providers import mep_history,etf_history
-from cedear_catalog import load_catalog, classify_candidates, selected_defaults
+from cedear_catalog import load_catalog
+from cedear_selection_ui import render_selection
 from holdings_ocr import recognize_holdings
 from ui_state import update_source, editor_seed, remember_table, empty_holdings, input_digest
 
@@ -228,25 +229,12 @@ try:
 except Exception:
     catalog=[]
     st.warning('No se pudo leer la base de CEDEARs. Seleccioná manualmente los CEDEARs que no aparecen en las tenencias.')
-auto,unknown=classify_candidates(cs,required,catalog)
-st.markdown('**CEDEARs incluidos en el análisis**')
-st.caption(f'{len(required)} CEDEARs de las tenencias, incluidos automáticamente.')
-options=sorted(set(cs)-required)
-
-key='additional_cedears'
-prev=st.session_state.get(key+'_saved')
-prev_options=st.session_state.get(key+'_options')
-if key not in st.session_state or prev_options!=options:
-    st.session_state[key]=selected_defaults(cs,required,catalog,prev,prev_options)
-extras=st.multiselect('CEDEARs adicionales (incluye los vendidos)',options,key=key,help='Preseleccionados por el padrón de BYMA. Agregá o quitá instrumentos si corresponde.')
-# Persist across changes of dates, even when candidates temporarily disappear.
-st.session_state[key+'_saved']=sorted((set(prev or [])-set(options))|set(extras))
-st.session_state[key+'_options']=options
-selected=sorted(required|set(extras))
+scope=input_digest(hashlib.sha256(file.getvalue()).hexdigest() if file is not None and not no_moves else 'no_moves',str(opening_date),str(valuation),','.join(cs),','.join(sorted(required)))[:24]
+selected,auto,unknown,excluded,manual=render_selection(cs,required,catalog,scope)
 not_included=sorted(set(cs)-set(selected))
 if not_included:
     st.caption('No incluidos (revisar si corresponde): '+', '.join(not_included))
-classification=pd.DataFrame([{'ticker':ticker,'clasificacion':('Tenencia inicial/final' if ticker in required else 'BYMA 30/11/2026' if ticker in auto else 'Sin coincidencia exacta'),'incluido':ticker in selected} for ticker in sorted(set(cs)|required)])
+classification=pd.DataFrame([{'ticker':ticker,'clasificacion':('Tenencia inicial/final' if ticker in required else 'BYMA 30/11/2026' if ticker in auto else 'Sin coincidencia exacta'),'incluido':ticker in selected,'criterio':('Obligatorio por tenencia' if ticker in required else 'Exclusión manual' if ticker in excluded else 'Inclusión manual' if ticker in manual else 'Reconocimiento automático' if ticker in auto else 'No reconocido')} for ticker in sorted(set(cs)|required)])
 if not selected:
     status('pending','Seleccioná los CEDEARs negociados')
     st.button('Calcular comparación',type='primary',use_container_width=True,disabled=True,key='blocked_selection')
@@ -261,6 +249,10 @@ if (check.diferencia.abs()>1e-6).any():
     st.error('Los nominales no concilian. Revisá la tabla de arriba.')
     st.button('Calcular comparación',type='primary',use_container_width=True,disabled=True,key='blocked_reconcile')
     st.session_state.pop('result_signature',None);st.stop()
+# Identify closed positions from reconciled buys/sales, not only snapshot absence.
+closed=[t for t in check.index if abs(check.loc[t,'declarados'])<=1e-6 and any(row[1]==t and row[3]=='VENTA' for row in rows)]
+if closed:
+    st.caption('CEDEARs vendidos totalmente incluidos: '+', '.join(sorted(closed)))
 status('ready','Nominales conciliados · listo para calcular')
 signature=input_digest(str(opening_date),str(valuation),hashlib.sha256(file.getvalue()).hexdigest() if file is not None and not no_moves else 'no_moves',h.sort_index().to_csv(),opening.sort_index().to_csv() if opening is not None else '',','.join(selected),','.join(not_included),','.join(auto))
 if st.session_state.get('result_signature')!=signature:

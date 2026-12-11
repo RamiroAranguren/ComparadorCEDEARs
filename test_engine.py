@@ -185,4 +185,79 @@ DDD CEDEAR EMPRESA D 30 0 6,500.0'''
         self.assertNotEqual(chart_color('Cartera real',10),chart_color('SPY · Flujos',10))
         self.assertEqual(progress_steps(True,False,True,False,True),[('Fechas','ready'),('Movimientos','pending'),('Tenencia inicial','pending'),('Tenencia final','ready')])
         self.assertNotIn('Tenencia inicial',dict(progress_steps(True,True,False,False,True)))
+    def test_automatic_selection_independent_of_widget(self):
+        from cedear_catalog import load_catalog,resolve_selection
+        catalog,_=load_catalog()
+        candidates=['META','MSFT','NVDA','AL30','FB']
+        for required in (['NVDA'],['NVDA','META']):
+            selected,excluded,manual=resolve_selection(candidates,required,catalog,[],[])
+            self.assertEqual(selected,['META','MSFT','NVDA'])
+            self.assertEqual(excluded,[])
+            self.assertEqual(manual,[])
+        selected,excluded,manual=resolve_selection(candidates,['NVDA'],catalog,['MSFT','NVDA'],['FB','META'])
+        self.assertEqual(selected,['FB','META','NVDA'])
+        self.assertEqual(excluded,['MSFT'])
+        self.assertEqual(manual,['FB'])
+    def test_closed_cedears_end_to_end_both_modes(self):
+        from cedear_catalog import load_catalog,resolve_selection
+        from engine import candidates
+        cols=['Concertacion','Tipo','Descripcion','Ticker','Cantidad','Precio','Moneda','Importe']
+        rows=[]
+        def trade(i,n,t,q,amount):
+            side='COMPRA' if q>0 else 'VENTA'
+            rows.append([self.idx[i],'Boleto',f'Boleto / {n} / {side} / 1 / {t} / usd',t,q,1,'Dólares',amount])
+        trade(0,1,'NVDA',10,-10000)
+        trade(1,2,'META',5,-500)
+        trade(2,3,'META',-5,700)
+        rows.append([self.idx[2],'Dividendo','Dividendo en efectivo / META','META',0,0,'Dólares',20])
+        trade(1,4,'MSFT',3,-300)
+        trade(3,5,'MSFT',-3,240)
+        trade(1,6,'AL30',10,-1000)
+        trade(4,7,'AL30',-10,1100)
+        raw=parse_movements(pd.DataFrame(rows,columns=cols))
+        h=pd.DataFrame({'nominales':[10.],'precio_ars':[1100000.]},index=['NVDA'])
+        opening=pd.DataFrame({'nominales':[10.],'precio_ars':[1000000.]},index=['NVDA'])
+        catalog,_=load_catalog()
+        for period in (False,True):
+            with self.subTest(period=period):
+                active=raw[raw.fecha>self.idx[0]] if period else raw
+                initial=opening if period else None
+                selected,_,_=resolve_selection(candidates(active),h.index,catalog)
+                self.assertEqual(selected,['META','MSFT','NVDA'])
+                ops,check=reconcile(active,selected,h,opening=initial)
+                self.assertTrue((check.diferencia.abs()<1e-6).all())
+                self.assertEqual(check.loc['META','declarados'],0)
+                ledger=usd_rows(ops,self.mep,self.idx[-1])
+                result,_,attrib,_,_=calculate(ledger,h,self.mep,{'SPY':self.etf,'RSP':self.etf},self.idx[-1],fee=.005,opening=initial,opening_date=self.idx[0] if period else None)
+                self.assertAlmostEqual(attrib.loc['META','resultado_usd'],220)
+                self.assertAlmostEqual(attrib.loc['MSFT','resultado_usd'],-60)
+                self.assertAlmostEqual(result.iloc[0].resultado,1160)
+                self.assertNotIn('AL30',ledger.ticker.tolist())
+    def test_selection_streamlit_reruns(self):
+        from streamlit.testing.v1 import AppTest
+        script = """
+import streamlit as st
+from cedear_selection_ui import render_selection
+period=st.checkbox('Por período')
+show=st.checkbox('Datos completos',value=True)
+if show:
+    selected,*_=render_selection(['NVDA','META','MSFT','AL30'],['NVDA'],['META','MSFT','NVDA'],'period' if period else 'full')
+    st.text(','.join(selected))
+"""
+        at=AppTest.from_string(script).run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.text[0].value,'META,MSFT,NVDA')
+        at.checkbox[1].uncheck().run()
+        at.checkbox[1].check().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.text[0].value,'META,MSFT,NVDA')
+        at.checkbox[0].check().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.text[0].value,'META,MSFT,NVDA')
+        at.multiselect[1].set_value(['META']).run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.text[0].value,'MSFT,NVDA')
+        at.checkbox[0].uncheck().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.text[0].value,'META,MSFT,NVDA')
 if __name__=='__main__':unittest.main()

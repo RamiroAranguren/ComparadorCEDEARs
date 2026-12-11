@@ -48,3 +48,6 @@ Padrón suministrado por el administrador: CEDEARs Negociables en BYMA, actualiz
 
 ## v1.1 — Retoques UX
 Estados visuales de carga y progreso, textos breves, confirmación de borrado al iniciar nuevo análisis, cálculo deshabilitado en validaciones fallidas y colores semánticos según ganancia/pérdida (también en diferenciales y contribuciones). Datos, clasificación, motor, PDF y auditoría sin cambios de cálculo. Los estados verdes indican datos cargados o conciliados, no validan cotizaciones de mercado ni la exactitud de OCR. Verificar renderizado final en Streamlit.
+
+## v1.2 — Inclusión determinista de CEDEARs sin tenencia
+Todos los símbolos del padrón presentes en boletos o dividendos del período se incluyen en el motor por defecto, de forma independiente de los valores iniciales de widgets. Las tenencias son obligatorias; solo una exclusión explícita puede retirar un CEDEAR adicional reconocido. Las opciones manuales se acotan al archivo, fechas y universo de símbolos. Se muestra la lista de CEDEARs adicionales reconocidos y los vendidos totalmente incluidos tras conciliar. Auditoría registra el criterio de inclusión. No se cambian los cálculos, el padrón ni las fuentes. Pruebas de selección, flujos económicos de ventas completas en ambos modos y reruns de Streamlit.
