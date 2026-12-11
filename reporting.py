@@ -1,6 +1,7 @@
 """Presentation-only helpers. No client files are written by the app."""
 import io, math
 import pandas as pd
+from performance import performance_table
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor
@@ -78,15 +79,6 @@ def benchmark_rows(result):
     ordered=ordered_results(result)
     real=float(ordered.iloc[0].resultado)
     return [(str(r.estrategia),float(r.resultado),real-float(r.resultado)) for _,r in ordered.iloc[1:].iterrows()]
-def performance_table(result):
-    """One named row per strategy; the same values feed web and PDF."""
-    ordered=ordered_results(result)
-    real=float(ordered.iloc[0].resultado)
-    return pd.DataFrame([
-        {'Estrategia':r.estrategia,'Rendimiento del período':r.tir_periodo,'Resultado USD':r.resultado,'Diferencia de la cartera real':float('nan') if r.estrategia=='Cartera real' else real-r.resultado}
-        for _,r in ordered.iterrows()
-    ])
-
 def real_deltas(result):
     return [(name,delta) for name,_,delta in benchmark_rows(result)]
 

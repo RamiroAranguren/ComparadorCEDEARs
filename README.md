@@ -54,3 +54,6 @@ Todos los símbolos del padrón presentes en boletos o dividendos del período s
 
 ## v1.3 — Rendimientos de todas las estrategias
 La tabla comercial y las tarjetas del PDF muestran el rendimiento del período de cada benchmark, sin anualizar y calculado a partir de sus propios flujos, junto a la ganancia USD y diferencial de cartera real. Se conserva la asociación explícita por estrategia. El motor financiero y la fuente de MEP permanecen sin cambios. Se añade una comprobación externa no bloqueante del primer cierre posterior al histórico Refinitiv, sin enviar datos de clientes.
+
+## v1.4 — Cierre MEP aprobado y arranque
+Se conserva Refinitiv hasta 09/12/2026. Los cierres posteriores se agregan exclusivamente a data/mep_byma.csv (fecha ISO, MEP ARS/USD) después de aprobación del administrador y con derechos de uso aplicables. No se consulta ArgentinaDatos. No se sobrescriben fechas históricas. La fecha predeterminada es el último cierre aprobado dentro de las ruedas cerradas; las fechas sin cotización se señalan antes de calcular. Se separa la función de tabla comercial en performance.py para evitar dependencia de un nuevo símbolo de reporting.py durante el despliegue y se prueba el arranque real de Streamlit. ETF, motor y catálogo intactos.

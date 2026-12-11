@@ -7,9 +7,10 @@ import pandas as pd
 import numpy as np
 import streamlit as st
 import altair as alt
-from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas, ordered_results, benchmark_rows, performance_table
+from reporting import period_metrics, build_pdf, usd, pct, leaders, real_deltas, ordered_results, benchmark_rows
+from performance import performance_table
 from engine import parse_movements,candidates,reconcile,usd_rows,calculate,clean_series
-from providers import mep_history,etf_history
+from providers import mep_history,etf_history,read_mep_history
 from cedear_catalog import load_catalog
 from cedear_selection_ui import render_selection
 from holdings_ocr import recognize_holdings
@@ -77,6 +78,14 @@ today=datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).date()
 last=today if datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).hour>=19 else today-timedelta(days=1)
 while last.weekday()>4: last-=timedelta(days=1)
 min_date=pd.Timestamp('2020-01-02').date()
+try:
+    mep_local,_=read_mep_history()
+    available=mep_local.index
+    last_approved=min(last,available.max().date())
+except Exception as e:
+    st.error('No se pudo leer el histórico MEP. Avisá al administrador.')
+    st.stop()
+st.caption(f'Último cierre MEP aprobado: {available.max():%d/%m/%Y}')
 opening_date=None
 with st.container(border=True):
     st.markdown('**Período de análisis**')
@@ -85,14 +94,18 @@ with st.container(border=True):
         if 'opening_widget' not in st.session_state and 'saved_opening' in st.session_state:
             st.session_state.opening_widget=st.session_state.saved_opening
         c1,c2=st.columns(2)
-        opening_date=pd.Timestamp(c1.date_input('Fecha inicial (cierre)',value=max(min_date,last-timedelta(days=90)),min_value=min_date,max_value=last,key='opening_widget'))
+        opening_date=pd.Timestamp(c1.date_input('Fecha inicial (cierre)',value=max(min_date,last_approved-timedelta(days=90)),min_value=min_date,max_value=last,key='opening_widget'))
         st.session_state.saved_opening=opening_date.date()
-        valuation=pd.Timestamp(c2.date_input('Fecha final (cierre)',value=last,min_value=min_date,max_value=last,key='valuation_widget'))
+        valuation=pd.Timestamp(c2.date_input('Fecha final (cierre)',value=last_approved,min_value=min_date,max_value=last,key='valuation_widget'))
     else:
-        valuation=pd.Timestamp(st.date_input('Fecha final (cierre)',value=last,min_value=min_date,max_value=last,key='valuation_widget'))
+        valuation=pd.Timestamp(st.date_input('Fecha final (cierre)',value=last_approved,min_value=min_date,max_value=last,key='valuation_widget'))
     st.caption('Usá las tenencias al cierre de las fechas elegidas.')
 date_ok=not period or opening_date<valuation
 if not date_ok: st.error('La fecha inicial debe ser anterior a la final. Podés corregirla sin volver a cargar los archivos.')
+missing_mep=[d for d in ([opening_date,valuation] if period else [valuation]) if d not in available]
+if missing_mep:
+    st.warning('Sin cierre MEP aprobado: '+', '.join(d.strftime('%d/%m/%Y') for d in missing_mep)+'. Elegí una fecha disponible.')
+    date_ok=False
 cols=['ticker','nominales','precio_ars']
 raw=None
 all_candidates=[]

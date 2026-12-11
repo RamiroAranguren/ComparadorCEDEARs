@@ -17,31 +17,24 @@ def etf_history(ticker,start,end,provider='Yahoo Finance',key=''):
     return clean_series(d['Adj Close'],ticker)
 
 from pathlib import Path
-from engine import extend_mep
 
-@st.cache_data(ttl=3600, max_entries=16, show_spinner=False)
+def read_mep_history(base_path=None,byma_path=None):
+    """Refinitiv through 09/12/2026, then approved official BYMA closes only."""
+    root=Path(__file__).resolve().parent/'data'
+    base=clean_series(pd.read_csv(base_path or root/'mep_refinitiv.csv',parse_dates=['fecha']).set_index('fecha')['MEP'],'Refinitiv MEP')
+    approved=pd.read_csv(byma_path or root/'mep_byma.csv',parse_dates=['fecha'])
+    if approved.empty: return base,base.index.max()
+    byma=clean_series(approved.set_index('fecha')['MEP'],'BYMA MEP')
+    if byma.index.min()<=base.index.max():
+        raise ValueError('El histórico aprobado BYMA no puede modificar fechas Refinitiv.')
+    return pd.concat([base,byma]).sort_index(),base.index.max()
+
 def mep_history(start,end):
-    """Private reference series; extend only after the fixed last date."""
-    path=Path(__file__).resolve().parent/'data'/'mep_refinitiv.csv'
-    base=pd.read_csv(path,parse_dates=['fecha']).set_index('fecha')['MEP']
-    base=clean_series(base,'Refinitiv MEP')
-    cutoff=base.index.max()
-    # Query only when the requested final date is not covered.
-    if end<=cutoff:
-        return base.loc[:end],f'Refinitiv (Excel provisto, hasta {cutoff.date()})'
-    try:
-        response=requests.get('https://api.argentinadatos.com/v1/cotizaciones/dolares/bolsa',timeout=25)
-        response.raise_for_status()
-        d=pd.DataFrame(response.json())
-        if not {'fecha','compra','venta'}.issubset(d.columns):
-            raise ValueError('Formato inesperado')
-        d['compra']=pd.to_numeric(d.compra,errors='coerce')
-        d['venta']=pd.to_numeric(d.venta,errors='coerce')
-        # Accept only positive quoted bid and ask. No imputation.
-        d=d[(d.compra>0)&(d.venta>0)].copy()
-        d['MEP']=(d.compra+d.venta)/2
-        future=clean_series(d.set_index('fecha')['MEP'],'ArgentinaDatos bolsa')
-        combined,stats=extend_mep(base,future,end)
-        return combined,f'Refinitiv hasta {cutoff.date()}; ArgentinaDatos bolsa (promedio compra/venta) desde fecha posterior. Control: {stats}'
-    except Exception as exc:
-        raise ValueError(f'Histórico MEP Refinitiv hasta {cutoff:%d/%m/%Y}. No se pudo validar la extensión de ArgentinaDatos; elegir una fecha cubierta o avisar al administrador.') from None
+    """Local only. Never infer a missing approved closing value."""
+    data,cutoff=read_mep_history()
+    end=pd.Timestamp(end).normalize()
+    if end not in data.index:
+        raise ValueError(f'Falta cierre MEP aprobado del {end:%d/%m/%Y}. Último disponible: {data.index.max():%d/%m/%Y}.')
+    source=f'Refinitiv hasta {cutoff:%d/%m/%Y}'
+    if end>cutoff: source+='; Índice Dólar BYMA (cierres aprobados por administrador)'
+    return data.loc[:end],source

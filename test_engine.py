@@ -271,4 +271,26 @@ if show:
         self.assertTrue(np.isnan(table.loc['Cartera real','Diferencia de la cartera real']))
         a=pd.DataFrame({'resultado_usd':[12500]},index=['NVDA'])
         self.assertTrue(build_pdf(shuffled,a,self.idx[0],self.idx[-1]).startswith(b'%PDF'))
+    def test_approved_mep_local_only(self):
+        from providers import read_mep_history,mep_history
+        from pathlib import Path
+        import tempfile
+        data,cutoff=read_mep_history()
+        self.assertEqual(cutoff,pd.Timestamp('2026-12-09'))
+        self.assertAlmostEqual(data.loc[cutoff],1659.86)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'approved.csv'
+            path.write_text('fecha,MEP\n2026-12-10,1234.56\n')
+            extended,_=read_mep_history(byma_path=path)
+            self.assertAlmostEqual(extended.loc[pd.Timestamp('2026-12-10')],1234.56)
+            self.assertAlmostEqual(extended.loc[cutoff],1659.86)
+            path.write_text('fecha,MEP\n2026-12-09,1234.56\n')
+            with self.assertRaises(ValueError): read_mep_history(byma_path=path)
+        with self.assertRaises(ValueError): mep_history(pd.Timestamp('2026-11-01'),data.index.max()+pd.Timedelta(days=1000))
+    def test_app_startup(self):
+        from streamlit.testing.v1 import AppTest
+        from pathlib import Path
+        at=AppTest.from_file(str(Path(__file__).parent/'app.py'),default_timeout=30).run()
+        self.assertFalse(at.exception)
+        self.assertTrue(any('Comparador de carteras' in x.value for x in at.title))
 if __name__=='__main__':unittest.main()
